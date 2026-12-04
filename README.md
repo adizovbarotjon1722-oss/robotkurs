@@ -276,3 +276,9 @@ Kompyuterda sinash (Windows ham): `.env` faylini to'ldiring va papkada `npm run 
 
 ## Narx haqida taxmin
 Bitta faol foydalanuvchi kuniga 30 ta javob olsa, Claude Haiku'da bu taxminan $0.01–0.03 turadi. Ovoz (TTS va STT) narxi ham shunga yaqin. Premium narxini (`PREMIUM_STARS`) shunga qarab belgilang.
+
+## Bepul inglizcha ovoz (Piper, kalitsiz)
+Server Docker ichida ochiq kodli **Piper** ovozini o'rnatadi (ayol: lessac, erkak: ryan) va ffmpeg bilan MP3 / Telegram ovozli xabariga aylantiradi.
+Hech qanday kalit va limit kerak emas. Inglizcha so'zlar, iboralar, hikoyalar va bot eslatmalari shu ovoz bilan o'qiladi;
+OpenAI krediti bo'lsa, avval OpenAI ovozi ishlaydi. So'z va iboralar ovozi `/data/voicecache` ichida saqlanadi (keyingi safar darhol ochiladi).
+O'zbekcha ovoz uchun hali ham Gemini kerak. Sozlash: `PIPER_VOICE_F`, `PIPER_VOICE_M`, `VOICE_CACHE_MAX`.

@@ -3,6 +3,7 @@
    Keys stay here on the server and never reach the phone. */
 const db = require('./db');
 const prompts = require('../shared/prompts');
+const local = require('./localvoice');
 
 const C = {
   anthropicKey: process.env.ANTHROPIC_API_KEY || '',
@@ -539,16 +540,26 @@ async function freeSpeak(text, uz, female) {
   }
   throw last && last.code !== 'not_configured' ? last : new ApiError('not_configured', 503);
 }
-const freeVoiceOn = () => (!!C.groqKey && !(freeDown.groq > Date.now())) || (!!C.geminiKey && !(freeDown.gemini > Date.now()));
+const freeVoiceOn = () => local.available() || (!!C.groqKey && !(freeDown.groq > Date.now())) || (!!C.geminiKey && !(freeDown.gemini > Date.now()));
 
 async function tts(user, text, uz, emotion, speed, format, voice, style) {
-  /* OpenAI when it works; otherwise the free voices (Mini App only: WAV) */
+  /* OpenAI when it works; otherwise the free voices: our own Piper voice for English (no limits),
+     then Groq / Gemini (WAV, Mini App only). Telegram gets OGG from the Piper voice. */
   if (!voiceOn() || !C.openaiKey) {
-    if (format !== 'mp3' || uz === 'mixed') throw new ApiError('not_configured', 503);
-    text = String(text || '').trim().slice(0, 600);
+    if (uz === 'mixed') throw new ApiError('not_configured', 503);
+    const female = FEMALE_V.includes(voice) || !voice;
+    text = String(text || '').trim().slice(0, format === 'opus' ? 2500 : 600);
     if (!text) throw new ApiError('bad_payload');
+    if (!uz && local.available()) {
+      try {
+        const r = await local.speak(text, female, format === 'opus' ? 'opus' : 'mp3', speed);
+        db.addUsage(user.id, today(), 0, text.length, 0);
+        r.buf.mime = r.mime; return r.buf;
+      } catch (e) { /* the other free voices below */ }
+    }
+    if (format !== 'mp3') throw new ApiError('not_configured', 503);
     if (quota(user).ttsLeft < text.length) throw new ApiError('quota', 402);
-    const buf = await freeSpeak(text, !!uz, FEMALE_V.includes(voice) || !voice);
+    const buf = await freeSpeak(text, !!uz, female);
     db.addUsage(user.id, today(), 0, text.length, 0);
     buf.mime = 'audio/wav'; return buf;
   }
@@ -607,6 +618,7 @@ const voiceOn = () => !!C.openaiKey && voiceOffUntil < Date.now();
 const anyVoice = () => voiceOn() || freeVoiceOn();
 /* at start-up: say "Hi" once to see which free voice works */
 async function voiceTest() {
+  await local.selfTest();
   if (voiceOn()) return;
   for (const p of ['groq', 'gemini']) {
     if (!(p === 'groq' ? C.groqKey : C.geminiKey)) continue;
@@ -706,6 +718,7 @@ async function checkAll() {
   const voice = { stt: C.groqKey ? 'groq' : C.openaiKey ? 'openai' : '', tts: '' };
   if (C.openaiKey) voiceOffUntil = 0;
   if (C.openaiKey) { try { const r = await withTimeout('https://api.openai.com/v1/audio/speech', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + C.openaiKey }, body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice: 'shimmer', input: 'Hi!', response_format: 'mp3' }) }, 20000); if (r.ok) voice.tts = 'openai'; else voiceDown(); } catch (e) { voiceDown(); } }
+  if (!voice.tts && local.available()) { try { await local.speak('Hi!', true, 'mp3', 1); voice.tts = 'Piper (serverning o\'zida, bepul, limitsiz)'; } catch (e) { voice.localWhy = 'ishlamadi'; } }
   if (!voice.tts) for (const p of ['groq', 'gemini']) {
     if (!(p === 'groq' ? C.groqKey : C.geminiKey)) continue;
     delete freeDown[p];
@@ -742,4 +755,4 @@ async function ytTest() {
   try { const ids = await ytFind('What a Wonderful World Louis Armstrong lyrics'); console.log("Haqiqiy qo'shiqlar (YouTube): ishlayapti ✓ " + ids.length + ' ta'); }
   catch (e) { console.log("Haqiqiy qo'shiqlar (YouTube): qidiruv ishlamadi (" + (e.code || e.name) + "), ilova YouTube havolasini ochadi"); }
 }
-module.exports = { setKeyChecked, ytFind, ytTest, C, keyList, setKey, loadKeys, checkAll, provider, selfTest, voiceTest, anyVoice, voiceOn, today, isPremium, quota, runAI, tts, stt, ApiError, prompts };
+module.exports = { local, setKeyChecked, ytFind, ytTest, C, keyList, setKey, loadKeys, checkAll, provider, selfTest, voiceTest, anyVoice, voiceOn, today, isPremium, quota, runAI, tts, stt, ApiError, prompts };

@@ -162,6 +162,11 @@ function speakKb(d) {
 async function cmdSpeak(msg, user) {
   const st = db.getState(user.id), d = spCur(st);
   await say(msg.chat.id, speakText(d, user, st), { reply_markup: speakKb(d) });
+  /* the 10 phrases spoken, with a pause after each to say it back */
+  const ph = SPEAK.days[d].list.map((x) => x.split('|')[0].replace('{name}', spName(user)));
+  S.tts(user, ph.join('\n'), false, 'happy', 0.85, 'opus', 'shimmer')
+    .then((ogg) => sendVoiceFile(msg.chat.id, ogg, 'ibora.ogg', "🎧 Bugungi 10 ibora: tinglang va har biridan keyin ovoz chiqarib takrorlang"))
+    .catch(() => {});
 }
 async function onCallback(cq) {
   if (!cq.from || cq.from.is_bot) return;
@@ -235,8 +240,13 @@ async function cmdAdmin(msg, user, arg) {
 async function sendWordAudio(chatId, user, list) {
   if (!list.length) return;
   const script = list.map((w) => `${w.w}. ... ${w.uz}. ... ${w.ex || w.w}. ... ${w.w}.`).join('\n\n');
-  const ogg = await S.tts(user, script, 'mixed', 'happy', 0.9, 'opus');
-  await sendVoiceFile(chatId, ogg, 'words.ogg', "🎧 Ovozli takrorlash: tinglang va ovoz chiqarib qaytaring");
+  let ogg;
+  try { ogg = await S.tts(user, script, 'mixed', 'happy', 0.9, 'opus'); }
+  catch (e) {
+    /* the free voice speaks English only: word, example, word again */
+    ogg = await S.tts(user, list.map((w) => `${w.w}. ${w.ex ? w.ex.replace(/\s*\(.*?\)/g, '') : w.w}. ${w.w}.`).join('\n'), false, 'happy', 0.85, 'opus', 'shimmer');
+  }
+  await sendVoiceFile(chatId, ogg, 'words.ogg', "🎧 Ovozli takrorlash: tinglang va ovoz chiqarib qaytaring\n" + list.map((w) => w.w + ' — ' + w.uz).join('\n').slice(0, 900));
 }
 
 /* ---------- quick chat in the bot (voice or text) ---------- */
@@ -345,8 +355,15 @@ async function startReview(chatId, user, intro, editOf) {
   else await say(chatId, text, { reply_markup: q.reply_markup });
   return true;
 }
+/* the words of the quiz that just started, spoken: listen first, then answer */
+function reviewAudio(chatId, user) {
+  const st = db.getState(user.id), names = (st.rv && st.rv.list) || [];
+  const list = names.map((n) => (st.words || []).find((w) => w.w === n)).filter((w) => w && w.uz).slice(0, 8);
+  return sendWordAudio(chatId, user, list).catch(() => {});
+}
 async function cmdReview(msg, user) {
   const ok = await startReview(msg.chat.id, user, '');
+  if (ok) reviewAudio(msg.chat.id, user);
   if (!ok) await say(msg.chat.id, (db.getState(user.id).words || []).length ? "🎉 Bugungi takrorlash tugagan! Mini Appda yangi so'zlar oling yoki ertaga davom etamiz." : "Daftaringiz hali bo'sh. Mini Appda \"3000 so'z kursi\" ni oching.", { reply_markup: { inline_keyboard: [[appBtn2("📚 So'zlar", 'words')]] } });
 }
 async function onReview(cq, user, id, pick) {
@@ -561,7 +578,7 @@ async function remindOne(row, hour, day) {
   if (kind === 'words' || kind === 'listen') {
     const tg5 = L.targets(st.words, 3).map((w) => `<b>${esc(w.w)}</b> — <tg-spoiler>${esc(w.uz)}</tg-spoiler>`);
     const intro = `⏰ ${fire}<b>So'z yodlash vaqti!</b>` + (dw ? `\n📚 Bugun ${dw} ta so'z takrorlashni kutyapti.` : '') + (tg5.length ? `\n\n🎯 Bugun suhbatda ishlatib ko'ring:\n${tg5.join('\n')}` : '') + '\n\n2 daqiqalik test, boshladik:';
-    if (await startReview(row.chat_id, user, intro)) return 'words';
+    if (await startReview(row.chat_id, user, intro)) { reviewAudio(row.chat_id, user); return 'words'; }
   }
   const qi = (Number(day.replace(/-/g, '')) + hour + row.id) % DAILY_Q.length, [en, uz] = DAILY_Q[qi];
   const mis = (st.mistakes || []).filter((m) => (m.ok || 0) < 2);
