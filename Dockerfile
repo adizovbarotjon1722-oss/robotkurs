@@ -13,4 +13,4 @@ WORKDIR /app
 COPY . .
 ENV NODE_ENV=production TRUST_PROXY=1 PIPER_BIN=/opt/piper/piper PIPER_VOICES=/opt/piper/voices
 # Railway PORT ni o'zi beradi; bazani Volume ichida saqlang: DB_PATH=/data/qumri.db
-CMD ["node", "server/server.js"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "server/server.js"]

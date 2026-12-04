@@ -3558,7 +3558,8 @@ function rdEl(t, cls){
   if (pronAsk.size > before || [...String(t).matchAll(/[A-Za-z][A-Za-z'’]*/g)].some(m => pronAsk.has(pClean(m[0])))){ pronWait.push(fill); if (!pronT) pronT = setTimeout(pronFetch, 250); }
   return e;
 }
-function pushState(){ syncT = null; if (!synced) return; const d = { _base: syncBase }; SYNC_KEYS.forEach(k => d[k] = LS.get(k, null)); api('/api/state', d).catch(() => {}); }
+function pushState(){ syncT = null; if (!synced) return; const d = { _base: syncBase }; SYNC_KEYS.forEach(k => d[k] = LS.get(k, null)); api('/api/state', d).then(() => { pushTries = 0; }, () => { /* server restarting or no internet: try again a bit later */ if (++pushTries <= 5 && !syncT) syncT = setTimeout(pushState, 10000 * pushTries); }); }
+let pushTries = 0;
 
 const settings = Object.assign({ level:'B1', goal:10, rate:0.95, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto' }, LS.get('settings', {}));
 if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy';

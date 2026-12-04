@@ -542,10 +542,18 @@ async function freeSpeak(text, uz, female) {
 }
 const freeVoiceOn = () => local.available() || (!!C.groqKey && !(freeDown.groq > Date.now())) || (!!C.geminiKey && !(freeDown.gemini > Date.now()));
 
+/* OpenAI first when it works; if it fails right now (no credit, limit), the free voice answers the same request */
 async function tts(user, text, uz, emotion, speed, format, voice, style) {
+  if (voiceOn() && C.openaiKey) {
+    try { return await tts1(user, text, uz, emotion, speed, format, voice, style, false); }
+    catch (e) { if (e.code === 'quota' || e.code === 'bad_payload') throw e; }
+  }
+  return tts1(user, text, uz, emotion, speed, format, voice, style, true);
+}
+async function tts1(user, text, uz, emotion, speed, format, voice, style, free) {
   /* OpenAI when it works; otherwise the free voices: our own Piper voice for English (no limits),
      then Groq / Gemini (WAV, Mini App only). Telegram gets OGG from the Piper voice. */
-  if (!voiceOn() || !C.openaiKey) {
+  if (free || !voiceOn() || !C.openaiKey) {
     if (uz === 'mixed') throw new ApiError('not_configured', 503);
     const female = FEMALE_V.includes(voice) || !voice;
     text = String(text || '').trim().slice(0, format === 'opus' ? 2500 : 600);

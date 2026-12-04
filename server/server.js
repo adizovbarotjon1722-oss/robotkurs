@@ -285,6 +285,7 @@ const server = http.createServer(async (req, res) => {
       bot.handleUpdate(update).catch((e) => console.error('bot', e.message));
       return;
     }
+    if (url.pathname === '/favicon.ico' || url.pathname === '/favicon.svg') return send(res, 200, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🦜</text></svg>', { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=604800' });
     if (url.pathname === '/health') return send(res, 200, 'ok', { 'content-type': 'text/plain', 'x-qumri': INSTANCE });
     if ((url.pathname === '/' || url.pathname === '/index.html') && (req.method === 'GET' || req.method === 'HEAD')) {
       logOnce('page', 'Mini App: sahifa telefonga yuborildi');
