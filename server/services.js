@@ -190,7 +190,9 @@ function retryMs(e) {
 /* how long a failed AI (or model) should rest */
 function restMs(e) {
   const w = String(e.why || '');
-  if (e.http === 401 || e.http === 403 || e.http === 402 || /credit|billing|balance|insufficient/i.test(w)) return 30 * 60000;
+  /* a wrong key or an empty balance does not fix itself: rest 6 hours (saving a new key ends the rest at once) */
+  if (e.http === 401 || e.http === 402 || /credit|billing|balance|insufficient|invalid.*key|incorrect api key/i.test(w)) return 6 * 3600000;
+  if (e.http === 403) return 30 * 60000;
   const hint = retryMs(e);
   if (/per day|daily|RPD|tokens per day|requests per day|PerDay/i.test(w)) return Math.max(hint, 60 * 60000);
   if (hint) return Math.min(Math.max(hint, 15000), 6 * 3600000);
@@ -484,16 +486,22 @@ async function groqSpeak(text, female) {
   }
   return wavJoin(out);
 }
-let geminiTtsModel = '';
+let geminiTtsModel = '', geminiTtsList = null;
 async function geminiSpeak(text, female, uz) {
   if (!C.geminiKey) throw new ApiError('not_configured', 503);
-  if (!geminiTtsModel) {
+  /* every voice model has its own free limit: when one is used up, the next one speaks */
+  if (!geminiTtsList) {
     try {
       const r = await withTimeout('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': C.geminiKey } }, 15000);
-      const ids = ((await r.json()).models || []).map((m) => String(m.name).replace(/^models\//, ''));
-      geminiTtsModel = process.env.GEMINI_TTS_MODEL || ids.find((m) => /flash.*tts/i.test(m)) || ids.find((m) => /tts/i.test(m)) || 'gemini-2.5-flash-preview-tts';
-    } catch (e) { geminiTtsModel = process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts'; }
+      const ids = ((await r.json()).models || []).map((m) => String(m.name).replace(/^models\//, '')).filter((m) => /tts/i.test(m));
+      const ver = (x) => +((x.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+      geminiTtsList = [...new Set([process.env.GEMINI_TTS_MODEL].concat(ids.sort((a, b) => (/flash/.test(b) - /flash/.test(a)) || ver(b) - ver(a)), ['gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts']).filter(Boolean))];
+    } catch (e) { geminiTtsList = [process.env.GEMINI_TTS_MODEL || 'gemini-2.5-flash-preview-tts', 'gemini-2.5-pro-preview-tts']; }
   }
+  return rotate('geminitts', geminiTtsList, (m) => { geminiTtsModel = m; return geminiSpeak1(m, text, female, uz); });
+}
+async function geminiSpeak1(model, text, female, uz) {
+  const geminiTtsModel = model;
   const say = (uz ? 'Read this aloud in Uzbek, warmly: ' : 'Say in a friendly, natural, conversational tone: ') + text;
   const r = await withTimeout('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(geminiTtsModel) + ':generateContent', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': C.geminiKey },
@@ -502,7 +510,7 @@ async function geminiSpeak(text, female, uz) {
   if (!r.ok) {
     let why = ''; try { const e = await r.json(); why = (e.error && e.error.message) || ''; } catch (x) {}
     console.error('ovoz (gemini ' + geminiTtsModel + ')', r.status, String(why).slice(0, 200));
-    const e = new ApiError(r.status === 429 ? 'rate_limited' : 'upstream', 502); e.http = r.status; throw e;
+    const e = new ApiError(r.status === 429 ? 'rate_limited' : 'upstream', 502); e.http = r.status; e.why = String(why); throw e;
   }
   const j = await r.json();
   const part = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).find((p) => p.inlineData && p.inlineData.data);
@@ -525,7 +533,8 @@ async function freeSpeak(text, uz, female) {
       ttsCache.set(key, buf); return buf;
     } catch (e) {
       last = e; if (e.code === 'not_configured') continue;
-      freeDown[p] = Date.now() + (e.code === 'rate_limited' ? 2 : 15) * 60000;
+      /* the service's own wait time; "accept the terms", no credit or a daily limit wait hours, not minutes */
+      freeDown[p] = Date.now() + (/terms acceptance/i.test(e.why || '') ? 6 * 3600000 : Math.max(2 * 60000, restMs(e)));
     }
   }
   throw last && last.code !== 'not_configured' ? last : new ApiError('not_configured', 503);
@@ -624,6 +633,18 @@ const KEY_DEFS = [
   { id: 'COHERE_API_KEY', label: 'Cohere', engine: 'cohere', site: 'dashboard.cohere.com', note: 'Trial kalit: oyiga 1000 so\'rov bepul' },
   { id: 'OPENAI_API_KEY', label: 'OpenAI', engine: 'openai', site: 'platform.openai.com', paid: true, note: 'eng tabiiy ovoz' }
 ];
+/* what each service's keys look like, so a key pasted into the wrong row is caught at once */
+const KEY_SHAPE = [
+  ['ANTHROPIC_API_KEY', /^sk-ant-/], ['OPENROUTER_API_KEY', /^sk-or-/], ['GROQ_API_KEY', /^gsk_/], ['GEMINI_API_KEY', /^AIza/],
+  ['CEREBRAS_API_KEY', /^csk-/], ['NVIDIA_API_KEY', /^nvapi-/], ['GITHUB_MODELS_TOKEN', /^(github_pat_|ghp_|gho_)/],
+  ['CLOUDFLARE_AI_KEY', /^[0-9a-f]{32}:/i], ['OPENAI_API_KEY', /^sk-(proj-|svcacct-)/]
+];
+function keyMismatch(id, v) {
+  const mine = KEY_SHAPE.find(([k]) => k === id), owner = KEY_SHAPE.find(([k, re]) => re.test(v));
+  if (owner && owner[0] !== id) return { looks: owner[0] };
+  if (mine && !mine[1].test(v) && !(id === 'OPENAI_API_KEY' && /^sk-[A-Za-z0-9]/.test(v))) return { looks: '' };
+  return null;
+}
 const ENV0 = {}; KEY_DEFS.forEach((k) => { ENV0[k.id] = process.env[k.id] || ''; });
 const SAVED = {};
 const boxKey = () => crypto.createHash('sha256').update('qumri-keys|' + (process.env.BOT_TOKEN || '')).digest();
@@ -656,18 +677,28 @@ function setKey(id, value) {
   const def = KEY_DEFS.find((k) => k.id === id); if (!def) throw new ApiError('bad_key_id');
   const v = String(value || '').trim();
   if (v && !/^[\x21-\x7e]{10,300}$/.test(v)) throw new ApiError('bad_key_format');
+  const mm = v && keyMismatch(id, v);
+  if (mm) { const e = new ApiError('wrong_service'); e.looks = mm.looks ? (KEY_DEFS.find((k) => k.id === mm.looks) || {}).label : ''; throw e; }
   if (v) { SAVED[id] = v; db.kvSet('key:' + id, seal(v)); } else { delete SAVED[id]; db.kvDel('key:' + id); }
   applyKeys();
   /* forget everything learned about the old key */
   resting.delete(def.engine); delete speed[def.engine]; delete picked[def.engine]; delete avail[def.engine];
   [...modelRest.keys()].forEach((k) => { if (k.startsWith(def.engine + '|')) modelRest.delete(k); });
   if (id === 'GROQ_API_KEY') { groqTtsModel = ''; delete freeDown.groq; }
-  if (id === 'GEMINI_API_KEY') { geminiTtsModel = ''; delete freeDown.gemini; geminiFound = null; }
+  if (id === 'GEMINI_API_KEY') { geminiTtsModel = ''; geminiTtsList = null; delete freeDown.gemini; geminiFound = null; }
   if (id === 'OPENAI_API_KEY') voiceOffUntil = 0;
   console.log('Kalit yangilandi: ' + def.label + (v ? ' (' + mask(v) + ')' : " (o'chirildi)"));
   /* measure the new key right away, so a working paid AI takes the lead without a restart */
-  if (v && ENGINES[def.engine]) checkAI([def.engine]).catch(() => {});
   return keyList();
+}
+/* save a key and test it right away, so the owner sees at once whether it works */
+async function setKeyChecked(id, value) {
+  const keys = setKey(id, value);
+  const def = KEY_DEFS.find((k) => k.id === id);
+  if (!String(value || '').trim() || !ENGINES[def.engine]) return { keys };
+  const r = (await Promise.race([checkAI([def.engine]), new Promise((ok) => setTimeout(() => ok([{ status: 'slow' }]), 25000))]))[0] || {};
+  if (r.status === 'fail') resting.set(def.engine, Date.now() + 10 * 60000);
+  return { keys: keyList(), check: r };
 }
 /* everything at once: every AI, speech-to-text and the live voice */
 async function checkAll() {
@@ -711,4 +742,4 @@ async function ytTest() {
   try { const ids = await ytFind('What a Wonderful World Louis Armstrong lyrics'); console.log("Haqiqiy qo'shiqlar (YouTube): ishlayapti ✓ " + ids.length + ' ta'); }
   catch (e) { console.log("Haqiqiy qo'shiqlar (YouTube): qidiruv ishlamadi (" + (e.code || e.name) + "), ilova YouTube havolasini ochadi"); }
 }
-module.exports = { ytFind, ytTest, C, keyList, setKey, loadKeys, checkAll, provider, selfTest, voiceTest, anyVoice, voiceOn, today, isPremium, quota, runAI, tts, stt, ApiError, prompts };
+module.exports = { setKeyChecked, ytFind, ytTest, C, keyList, setKey, loadKeys, checkAll, provider, selfTest, voiceTest, anyVoice, voiceOn, today, isPremium, quota, runAI, tts, stt, ApiError, prompts };

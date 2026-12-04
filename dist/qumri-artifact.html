@@ -3509,7 +3509,7 @@ async function api(path, body, raw){
   const headers = { 'X-Init-Data': TG.initData };
   if (raw) headers['content-type'] = raw; else if (body !== undefined) headers['content-type'] = 'application/json';
   const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined });
-  if (!r.ok){ let j = {}; try { j = await r.json(); } catch(e){} const err = new Error(j.error || 'http'); err.code = j.error || (r.status === 429 ? 'rate_limited' : r.status === 401 ? 'auth' : 'http'); throw err; }
+  if (!r.ok){ let j = {}; try { j = await r.json(); } catch(e){} const err = new Error(j.error || 'http'); err.data = j; err.code = j.error || (r.status === 429 ? 'rate_limited' : r.status === 401 ? 'auth' : 'http'); throw err; }
   return r;
 }
 /* ================= o'qilishi: how English reads in Uzbek letters ("deadline" → "dedlayn") =================
@@ -5698,8 +5698,21 @@ function renderKeys(keys){
       if (b.dataset.a === 'save' && !value) { inp.focus(); return; }
       if (b.dataset.a === 'del' && !confirm(k.label + " kalitini o'chiraymi? Server sozlamasidagi kalit (bo'lsa) qayta ishlaydi.")) return;
       b.disabled = true;
-      try { const r = await api('/api/admin/keys', { id: k.id, value }); const j = await r.json(); inp.value = ''; delete lastCheck[k.label]; renderKeys(j.keys); $('checkOut').hidden = false; $('checkOut').innerHTML = '<span class="good">✓ ' + escH(k.label) + (value ? ' kaliti saqlandi. Ishlashini bilish uchun "Hammasini tekshirish" ni bosing.' : " kaliti o'chirildi.") + '</span>'; }
-      catch (e) { alert(KWHY[e.code] || ('Xato: ' + e.code)); }
+      const out = $('checkOut'); out.hidden = false;
+      if (value) out.innerHTML = '⏳ ' + escH(k.label) + ' kaliti saqlanib, tekshirilyapti…';
+      try {
+        const r = await api('/api/admin/keys', { id: k.id, value }); const j = await r.json(); inp.value = '';
+        const c = j.check; if (c && c.status) lastCheck[k.label] = c; else delete lastCheck[k.label];
+        renderKeys(j.keys);
+        out.innerHTML = !value ? '<span class="good">✓ ' + escH(k.label) + " kaliti o'chirildi.</span>"
+          : c && c.status === 'ok' ? '<span class="good">✅ ' + escH(k.label) + ' ishlayapti' + (c.sec ? ' (' + c.sec + ' s' + (c.model ? ', ' + escH(c.model) : '') + ')' : '') + '. Navbatga qo\'shildi.</span>'
+          : c && c.status === 'fail' ? '<span style="color:var(--rose)">❌ ' + escH(k.label) + ' ishlamadi: ' + escH(c.why || '') + '</span>'
+          : '✓ ' + escH(k.label) + ' kaliti saqlandi. Tekshiruv uzoq davom etdi, "Hammasini tekshirish" ni bosing.';
+      }
+      catch (e) {
+        if (e.code === 'wrong_service') out.innerHTML = '<span style="color:var(--rose)">⚠️ Bu kalit ' + escH(k.label) + ' kalitiga o\'xshamaydi' + (e.data && e.data.looks ? ': u ' + escH(e.data.looks) + ' kaliti. Uni o\'sha qatorga kiriting.' : '. ' + escH(k.site) + ' saytidan olingan kalitni kiriting.') + ' Saqlanmadi.</span>';
+        else { out.textContent = KWHY[e.code] || ('Xato: ' + e.code); }
+      }
       finally { b.disabled = false; }
     });
     box.appendChild(row);

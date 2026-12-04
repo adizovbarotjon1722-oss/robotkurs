@@ -225,7 +225,8 @@ async function apiRoute(req, res, url) {
     if (url.pathname === '/api/admin/keys' && req.method === 'GET') return json(res, 200, { keys: S.keyList() });
     if (url.pathname === '/api/admin/keys' && req.method === 'POST') {
       const b = await readJson(req, 2048);
-      return json(res, 200, { keys: S.setKey(String(b.id || ''), b.value) });
+      try { return json(res, 200, await S.setKeyChecked(String(b.id || ''), b.value)); }
+      catch (e) { if (e.code === 'wrong_service') return json(res, 400, { error: 'wrong_service', looks: e.looks || '' }); throw e; }
     }
     if (url.pathname === '/api/admin/check' && req.method === 'POST') {
       if (!allow('chk' + user.id, 4)) return json(res, 429, { error: 'rate_limited' });
