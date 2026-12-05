@@ -3505,10 +3505,12 @@ const LS = {
   get(k, d){ try { const v = localStorage.getItem('qumri_'+k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } },
   set(k, v){ try { localStorage.setItem('qumri_'+k, JSON.stringify(v)); } catch(e){} if (SERVER && SYNC_KEYS.includes(k)){ clearTimeout(syncT); syncT = setTimeout(pushState, 2500); } }
 };
-async function api(path, body, raw){
+async function api(path, body, raw, ms){
   const headers = { 'X-Init-Data': TG.initData };
   if (raw) headers['content-type'] = raw; else if (body !== undefined) headers['content-type'] = 'application/json';
-  const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', headers, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined });
+  const o = { method: body === undefined ? 'GET' : 'POST', headers, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined };
+  if (ms && window.AbortController){ const ac = new AbortController(); setTimeout(() => ac.abort(), ms); o.signal = ac.signal; }
+  let r; try { r = await fetch(path, o); } catch(e){ const err = new Error('net'); err.code = o.signal && o.signal.aborted ? 'slow' : 'net'; throw err; }
   if (!r.ok){ let j = {}; try { j = await r.json(); } catch(e){} const err = new Error(j.error || 'http'); err.data = j; err.code = j.error || (r.status === 429 ? 'rate_limited' : r.status === 401 ? 'auth' : 'http'); throw err; }
   return r;
 }
@@ -3698,7 +3700,7 @@ let serverVoice = true; /* false when the server has no OpenAI key: then the bro
 const useAIVoice = () => SERVER ? serverVoice : (!inViewer && (settings.oakey||'').trim());
 if (SERVER) $('voiceLabel').hidden = true;
 
-let audioEl = null, speakToken = 0, actx = null;
+let audioEl = null, speakToken = 0, actx = null, uzAIDown = 0; /* Uzbek voice failed: skip it for a while (text stays on screen) */
 function setTalking(on){
   speaking = on; q.classList.toggle('talking', on);
   if (on){ status('speaking', cname() + ' gapiryapti…'); $('talk').classList.remove('on'); }
@@ -3715,7 +3717,8 @@ async function ttsBlob(text, uz, g){
   const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = voice + settings.style + (uz?'u':'e') + emo + '|' + text;
   if (ttsCache.has(key)) return ttsCache.get(key);
   let r;
-  if (SERVER) r = await api('/api/tts', { text, uz:!!uz, emotion:emo, speed:+settings.rate, voice, style:settings.style });
+  /* never wait long for a voice: a slow Uzbek voice used to freeze "listen to all" */
+  if (SERVER) r = await api('/api/tts', { text, uz:!!uz, emotion:emo, speed:+settings.rate, voice, style:settings.style }, undefined, uz ? 9000 : 20000);
   else {
     r = await fetch('https://api.openai.com/v1/audio/speech', { method:'POST', headers:{ 'content-type':'application/json', authorization:'Bearer '+settings.oakey.trim() },
       body: JSON.stringify({ model:'gpt-4o-mini-tts', voice, input:text, response_format:'mp3', speed:+settings.rate,
@@ -3757,9 +3760,13 @@ function sayAI(text, uz, g, pr){
     const url = URL.createObjectURL(b); audioEl = getPlayer(); audioEl.src = url;
     try { audioEl.playbackRate = Math.max(0.6, Math.min(1.5, pr || 1)); audioEl.preservesPitch = true; } catch(e){}
     applyVolume();
-    audioEl.onended = audioEl.onerror = () => { URL.revokeObjectURL(url); res(); };
+    let fin = false, guard = setTimeout(() => done(), 25000);
+    const done = () => { if (fin) return; fin = true; clearTimeout(guard); URL.revokeObjectURL(url); res(); };
+    /* some phones never fire "ended": stop waiting a moment after the clip should be over */
+    audioEl.onloadedmetadata = () => { const d = audioEl.duration; if (isFinite(d) && d > 0){ clearTimeout(guard); guard = setTimeout(done, d * 1000 / (audioEl.playbackRate || 1) + 2500); } };
+    audioEl.onended = audioEl.onerror = done;
     lipSync(audioEl);
-    audioEl.play().catch(() => { URL.revokeObjectURL(url); status('', "Ovozni yoqish uchun ekranga bir marta bosing 🔊"); audioUnlocked = false; res(); });
+    audioEl.play().catch(() => { status('', "Ovozni yoqish uchun ekranga bir marta bosing 🔊"); audioUnlocked = false; done(); });
   }));
 }
 /* Uzbek has no browser voice almost anywhere; a Turkish voice reads Uzbek Latin text understandably. */
@@ -3807,7 +3814,8 @@ async function speakParts(parts, opts){
   for (const p of parts){
     if (my !== speakToken) return;
     if (p.onStart) p.onStart();
-    if (useAIVoice()){ try { await sayAI(p.text, p.uz, p.g, p.rate && !p.uz ? p.rate / (+settings.rate || 1) : 1); continue; } catch(e){ if (SERVER && !p.uz && e.code !== 'rate_limited') serverVoice = false; if (p.uz && !uzVoice()) continue; } }
+    if (p.uz && uzAIDown > Date.now() && !uzVoice()){ if (p.onStart) await sleep(Math.min(1800, 300 + p.text.length * 25)); continue; }
+    if (useAIVoice() && !(p.uz && uzAIDown > Date.now())){ try { await sayAI(p.text, p.uz, p.g, p.rate && !p.uz ? p.rate / (+settings.rate || 1) : 1); continue; } catch(e){ if (p.uz){ uzAIDown = Date.now() + 10 * 60000; if (!uzVoice()) continue; } else if (SERVER && e.code !== 'rate_limited' && e.code !== 'slow' && e.code !== 'net') serverVoice = false; } }
     if (SERVER && !hasBrowserVoice()){ noVoiceNote(); continue; }
     await sayBrowser(p.text, p.rate || opts.rate, p.uz, p.g);
     if (p.pause) await sleep(p.pause);
@@ -4289,7 +4297,11 @@ function next(card, ok){
   renderBadge(); renderWordList(); renderCourse();
 }
 function renderQuiz(box){
-  const reverse = Math.random() < 0.4, others = words.filter(w => w !== cur).sort(() => Math.random() - 0.5).slice(0, 3);
+  /* phrases are asked among phrases, words among words: mixed options gave away the answer and looked jumbled */
+  const kind = isPhr(cur), same = x => x && x.w && x.uz && x.w !== cur.w && x.uz !== cur.uz && isPhr(x) === kind;
+  let others = shuffle(words.filter(same)).slice(0, 3);
+  if (others.length < 3) others = others.concat(shuffle((kind ? phraseBank() : CORE.list).filter(x => same(x) && !others.some(o => o.uz === x.uz))).slice(0, 3 - others.length));
+  const reverse = Math.random() < 0.4;
   const opts = others.concat([cur]).sort(() => Math.random() - 0.5);
   const qz = el('div','quiz');
   qz.append(el('div','box', reverse ? 'Inglizchasini toping' : "Ma'nosini toping"), el('div','qword', reverse ? cur.uz : cur.w));
@@ -4993,14 +5005,15 @@ function runWordCheck(box, n, onDone){
   const list = shuffle(due().filter(w => w.uz && w.src !== 'pattern')).slice(0, n);
   if (!list.length) return onDone && onDone();
   let i = 0, ok = 0;
-  const pool = words.concat(CORE.list).filter(x => x && x.uz);
+  const poolW = words.concat(CORE.list).filter(x => x && x.uz && !isPhr(x)), poolP = words.filter(x => x && x.uz && isPhr(x)).concat(phraseBank());
   const step = () => {
     if (i >= list.length) return drillDone(box, "So'z takrorlash", ok, list.length, onDone);
     const w = list[i]; box.innerHTML = '';
     const c = el('div', 'dcard quiz');
     c.append(el('div', 'dstep', `📚 So'zlar · ${i + 1}/${list.length}`), el('div', 'qword', w.w), rdEl(w.w));
     setTimeout(() => speakParts([{ text: w.w, rate: 0.85 }]), 200);
-    const opts = new Set([w.uz]); for (let k = 0; k < 40 && opts.size < 4; k++) opts.add(pool[Math.floor(Math.random() * pool.length)].uz);
+    const pool = isPhr(w) ? poolP : poolW;
+    const opts = new Set([w.uz]); for (let k = 0; k < 40 && opts.size < 4 && pool.length; k++) opts.add(pool[Math.floor(Math.random() * pool.length)].uz);
     let done = false;
     shuffle([...opts]).forEach(u => { const b = btn('opt', u, () => {
       if (done) return; done = true; const good = u === w.uz; if (good) ok++;
@@ -5431,6 +5444,10 @@ const SPK = window.QumriSpeak || { days: [] };
 let spState = Object.assign({ done: [], role: null }, LS.get('speak', {}));
 const myName = () => { const n = TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.first_name; return /^[A-Za-z' -]{2,20}$/.test(n || '') ? n : 'Alex'; };
 const spkItems = d => SPK.days[d].list.map(x => { const [en, uz] = x.split('|'); return { en: en.replace('{name}', myName()), uz: uz.replace('{name}', myName()) }; });
+/* a ready phrase (3+ words) rather than a single word */
+function isPhr(w){ return !!w && (w.src === 'phrase' || String(w.w || w.en || '').trim().split(/\s+/).length >= 3); }
+let PHB = null;
+function phraseBank(){ if (!PHB) PHB = SPK.days.flatMap((d, i) => spkItems(i).map(x => ({ w: x.en, uz: x.uz, src: 'phrase' }))); return PHB; }
 const speakCur = () => { for (let d = 0; d < SPK.days.length; d++) if (!spState.done.includes(d)) return d; return -1; };
 /* the day the chat should nudge: today's unfinished one, or the last one finished */
 function speakChatDay(){ if (!spState.done.length) return undefined; const c = speakCur(); return spState.role && spState.role.day === today() ? spState.role.d : c >= 0 && spState.started ? c : spState.done[spState.done.length - 1]; }

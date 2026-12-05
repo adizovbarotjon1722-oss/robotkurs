@@ -529,7 +529,10 @@ async function freeSpeak(text, uz, female) {
   for (const p of order) {
     if (freeDown[p] > Date.now()) continue;
     try {
-      const buf = p === 'groq' ? await groqSpeak(text, female) : await geminiSpeak(text, female, uz);
+      /* Uzbek has only Gemini: give it 10 s, the app shows the text meanwhile */
+      const job = p === 'groq' ? groqSpeak(text, female) : geminiSpeak(text, female, uz);
+      job.catch(() => {}); /* a late failure after the 10 s must not crash the server */
+      const buf = uz ? await Promise.race([job, new Promise((_, no) => setTimeout(() => { const e = new ApiError('rate_limited', 503); e.why = 'slow'; no(e); }, 10000))]) : await job;
       if (ttsCache.size > 150) ttsCache.delete(ttsCache.keys().next().value);
       ttsCache.set(key, buf); return buf;
     } catch (e) {

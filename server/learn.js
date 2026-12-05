@@ -55,11 +55,21 @@ function studied(words, n) {
 function markUsed(w) { w.used = (w.used || 0) + 1; w.usedDay = tday(); grade(w, true); }
 
 /* quiz: 4 meanings, one right, others from the learner's words or the course */
+/* a ready phrase (3+ words): its whole translation is the answer, and the other options are phrases too */
+const isPhr = (w) => !!w && (w.src === 'phrase' || String(w.w || '').trim().split(/\s+/).length >= 3);
+let PHRASES = null;
+function phrases() {
+  if (!PHRASES) { try { PHRASES = require('../web/speak.js').days.flatMap((d) => d.list.map((x) => { const [w, uz] = x.split('|'); return { w, uz, src: 'phrase' }; })).filter((x) => !/\{name\}/.test(x.w + x.uz)); } catch (e) { PHRASES = []; } }
+  return PHRASES;
+}
 function options(word, words) {
-  const right = String(word.uz || '').split(/[;,]/)[0].trim();
-  const pool = (words || []).concat(CORE).filter((x) => x && x.uz && x.w.toLowerCase() !== word.w.toLowerCase());
+  const phr = isPhr(word);
+  const short = (u) => phr ? String(u || '').trim() : String(u || '').split(/[;,]/)[0].trim();
+  const right = short(word.uz);
+  const pool = (phr ? (words || []).filter(isPhr).concat(phrases()) : (words || []).filter((x) => !isPhr(x)).concat(CORE))
+    .filter((x) => x && x.uz && x.w.toLowerCase() !== word.w.toLowerCase());
   const out = new Set([right]);
-  for (let i = 0; i < 60 && out.size < 4 && pool.length; i++) { const u = String(pool[Math.floor(Math.random() * pool.length)].uz).split(/[;,]/)[0].trim(); if (u && u.length <= 40) out.add(u); }
+  for (let i = 0; i < 80 && out.size < 4 && pool.length; i++) { const u = short(pool[Math.floor(Math.random() * pool.length)].uz); if (u && u.length <= (phr ? 60 : 40)) out.add(u); }
   const opts = [...out].sort(() => Math.random() - 0.5);
   return { opts, right: opts.indexOf(right) };
 }
