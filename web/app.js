@@ -74,7 +74,7 @@ function rdEl(t, cls){
 function pushState(){ syncT = null; if (!synced) return; const d = { _base: syncBase }; SYNC_KEYS.forEach(k => d[k] = LS.get(k, null)); api('/api/state', d).then(() => { pushTries = 0; }, () => { /* server restarting or no internet: try again a bit later */ if (++pushTries <= 5 && !syncT) syncT = setTimeout(pushState, 10000 * pushTries); }); }
 let pushTries = 0;
 
-const settings = Object.assign({ level:'B1', goal:10, rate:0.95, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto' }, LS.get('settings', {}));
+const settings = Object.assign({ level:'B1', goal:10, rate:0.95, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto', ptt:true }, LS.get('settings', {}));
 if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy';
 if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free';
 const styleDef = () => P.pick(P.STYLES, settings.style, P.STYLES.samimiy);
@@ -366,7 +366,7 @@ function endListen(text, conf, dur){
 }
 /* Browser speech recognition (Chrome): stops by itself after a pause. */
 function listenWebSpeech(lang){
-  rec = new SR(); rec.lang = lang === 'auto' ? 'uz-UZ' : 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  rec = new SR(); rec.lang = lang === 'auto' ? 'uz-UZ' : 'en-US'; rec.interimResults = true; rec.continuous = !!(listenOpts && listenOpts.hold); rec.maxAlternatives = 1;
   let finalText = '', interim = '', conf = null;
   rec.onresult = ev => {
     interim = ''; finalText = '';
@@ -379,7 +379,7 @@ function listenWebSpeech(lang){
   rec.start();
 }
 /* Telegram: record, detect the end of speech by loudness, our server writes it down. */
-let mstream = null, mrec = null;
+let mstream = null, mrec = null, pendingStop = false; /* released before the microphone was ready */
 async function listenRecorder(lang){
   try { mstream = mstream || await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true } }); }
   catch(e){ listening = false; $('talk').classList.remove('on'); listenOpts = null; micOff("Mikrofonga ruxsat berilmadi. Telegram sozlamalaridan ruxsat bering yoki yozib gaplashing."); return; }
@@ -387,7 +387,7 @@ async function listenRecorder(lang){
   mrec = new MediaRecorder(mstream, type ? { mimeType:type, audioBitsPerSecond:32000 } : undefined);
   actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume();
   const src = actx.createMediaStreamSource(mstream), an = actx.createAnalyser(); an.fftSize = 1024; src.connect(an);
-  const buf = new Uint8Array(an.fftSize), t0 = Date.now(); let floor = 0.01, heard = false, lastVoice = 0;
+  const buf = new Uint8Array(an.fftSize), t0 = Date.now(), hold = !!(listenOpts && listenOpts.hold); let floor = 0.01, heard = false, lastVoice = 0;
   $('talk').classList.add('levels');
   const stop = () => { clearInterval(vad); try { src.disconnect(); } catch(e){} if (mrec.state !== 'inactive') mrec.stop(); };
   const vad = setInterval(() => {
@@ -396,13 +396,16 @@ async function listenRecorder(lang){
     $('talk').style.setProperty('--lvl', Math.min(1, rms*8).toFixed(2));
     if (now - t0 < 350){ floor = Math.max(floor, rms); return; }
     if (rms > Math.max(0.02, floor*2.6)){ heard = true; lastVoice = now; }
+    /* push-to-talk: only the release (or 2 minutes) ends it, pauses to think are fine */
+    if (hold){ if (now - t0 > 120000) stop(); return; }
     if ((heard && now - lastVoice > 1300) || (!heard && now - t0 > 8000) || now - t0 > 60000) stop();
   }, 60);
   mrec._stop = stop;
+  if (pendingStop){ pendingStop = false; setTimeout(stop, 50); }
   mrec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
   mrec.onstop = async () => {
     const blob = new Blob(chunks, { type: mrec.mimeType || 'audio/webm' });
-    if (!heard || blob.size < 1500) return endListen('');
+    if ((!heard && !(hold && Date.now() - t0 > 700)) || blob.size < 1500) return endListen('');
     $('talk').classList.remove('on','levels'); status('thinking', 'Eshitganimni yozyapman…'); setEmo('thinking');
     try { const r = await api('/api/stt?' + new URLSearchParams({ lang: lang === 'auto' ? 'auto' : 'en', name: cname() }), blob, blob.type || 'audio/webm'); const j = await r.json(); endListen(j.text, j.conf, j.dur); }
     catch(e){ endListen(''); status('', errText(e)); }
@@ -412,16 +415,17 @@ async function listenRecorder(lang){
 function startListen(opts){
   if (listening || busy || micBlocked) return false;
   stopSpeaking();
-  listenOpts = opts || { onDone: (t, c, d) => send(t, d), retry: () => settings.handsfree && room === 'talk' && startListen() };
-  listening = true; $('talk').classList.add('on'); setEmo('listening'); status('listening', 'Eshityapman…'); activity();
+  listenOpts = opts || { onDone: (t, c, d) => send(t, d), retry: () => settings.handsfree && !settings.ptt && room === 'talk' && startListen() };
+  listening = true; $('talk').classList.add('on'); setEmo('listening'); status('listening', listenOpts.hold ? "Eshityapman… tugmani qo'yib yuborsangiz, yuboriladi" : 'Eshityapman…'); activity();
   if (TG && TG.HapticFeedback) try { TG.HapticFeedback.impactOccurred('light'); } catch(e){}
+  pendingStop = false; mrec = null;
   const lang = listenOpts.lang || (settings.lang !== 'en' && room === 'talk' ? 'auto' : undefined);
   try { SERVER ? listenRecorder(lang) : listenWebSpeech(lang); } catch(e){ endListen(''); }
   return true;
 }
 function stopListen(){
   if (!listening) return;
-  if (SERVER){ if (mrec && mrec._stop) mrec._stop(); }
+  if (SERVER){ if (mrec && mrec._stop && mrec.state !== 'inactive') mrec._stop(); else pendingStop = true; }
   else if (rec) rec.stop();
 }
 
@@ -517,8 +521,8 @@ function speakTurn(r, thenListen){
   if (tips[0]){ parts.push({ text:tips[0].better, rate:0.85, pause:150 }); if (tips[0].uz) parts.push({ text:tips[0].uz, uz:true }); }
   if (r.explain){ if (r.explain.en) parts.push({ text:r.explain.en }); if (r.explain.uz) parts.push({ text:r.explain.uz, uz:true, force:true }); }
   speakParts(parts, { after: () => {
-    status('', micBlocked ? 'Javob yozing' : settings.handsfree ? 'Gapiring, men tinglayman' : 'Navbat sizda');
-    if (thenListen && settings.handsfree && !micBlocked && room === 'talk') setTimeout(() => startListen(), 350);
+    status('', micBlocked ? 'Javob yozing' : settings.ptt ? 'Navbat sizda: tugmani bosib turib gapiring' : settings.handsfree ? 'Gapiring, men tinglayman' : 'Navbat sizda');
+    if (thenListen && settings.handsfree && !settings.ptt && !micBlocked && room === 'talk') setTimeout(() => startListen(), 350);
   }});
 }
 const rnd = a => a[Math.floor(Math.random() * a.length)];
@@ -676,18 +680,46 @@ $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftK
 $('input').addEventListener('input', autoSize);
 $('kbBtn').onclick = () => { $('typebar').hidden = !$('typebar').hidden; if (!$('typebar').hidden) $('input').focus(); };
 $('replayBtn').onclick = () => lastQ && speakTurn(lastQ, false);
+/* Two ways to talk: tap (stops by itself after a pause) or push-to-talk: it hears only while the button is held,
+   so the companion's own voice and the noise around are never recorded. */
+let holdT0 = 0, holdOn = false;
+function holdStart(e){
+  if (!settings.ptt) return;
+  if (e){ e.preventDefault(); try { $('talk').setPointerCapture(e.pointerId); } catch(x){} }
+  if (busy || holdOn) return;
+  stopSpeaking(); emptyRuns = 0; holdT0 = Date.now(); holdOn = true;
+  $('talk').classList.add('hold');
+  if (!startListen({ hold: true, onDone: (t, c, d) => send(t, d), onEmpty: () => status('', "Eshitmadim. Tugmani bosib turib gapiring, tugatgach qo'yib yuboring.") })){ holdOn = false; $('talk').classList.remove('hold'); }
+}
+function holdEnd(e){
+  if (!holdOn) return; holdOn = false; $('talk').classList.remove('hold');
+  if (e) e.preventDefault();
+  /* a quick tap: the recording is too short, explain how it works */
+  if (Date.now() - holdT0 < 450){ stopListen(); status('', "Tugmani bosib turing, gapiring, keyin qo'yib yuboring 🎙"); return; }
+  setTimeout(stopListen, 250); /* the last word is not cut off */
+}
+$('talk').addEventListener('pointerdown', holdStart);
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => $('talk').addEventListener(ev, holdEnd));
+$('talk').addEventListener('contextmenu', e => e.preventDefault());
 $('talk').onclick = () => {
+  if (settings.ptt) return;
   if (busy) return;
   if (listening) return stopListen();
   if (speaking) stopSpeaking();
   emptyRuns = 0; startListen();
 };
-$('handsfree').setAttribute('aria-checked', settings.handsfree);
-$('handsfree').onclick = () => { settings.handsfree = !settings.handsfree; saveSettings(); $('handsfree').setAttribute('aria-checked', settings.handsfree); };
+function paintTalkMode(){
+  $('ptt').setAttribute('aria-checked', !!settings.ptt); $('handsfree').setAttribute('aria-checked', settings.handsfree); $('handsfree').hidden = !!settings.ptt || micBlocked;
+  if (!micBlocked) $('hint').textContent = settings.ptt ? 'Bosib turib gapiring' : 'Bosing va gapiring';
+}
+$('ptt').onclick = () => { settings.ptt = !settings.ptt; saveSettings(); if (listening) stopListen(); paintTalkMode(); };
+$('handsfree').onclick = () => { settings.handsfree = !settings.handsfree; saveSettings(); paintTalkMode(); };
+paintTalkMode();
 document.addEventListener('keydown', e => {
   const tag = document.activeElement && document.activeElement.tagName;
-  if (e.code === 'Space' && !e.repeat && !['TEXTAREA','INPUT','SELECT','BUTTON'].includes(tag) && room === 'talk'){ e.preventDefault(); $('talk').click(); }
+  if (e.code === 'Space' && !e.repeat && !['TEXTAREA','INPUT','SELECT','BUTTON'].includes(tag) && room === 'talk'){ e.preventDefault(); settings.ptt ? holdStart() : $('talk').click(); }
 });
+document.addEventListener('keyup', e => { if (e.code === 'Space' && settings.ptt && holdOn) holdEnd(); });
 if (micBlocked) micOff(SERVER ? "Bu Telegram versiyasida mikrofon yo'q. Yozib gaplashing." : "Bu yerda ovoz tanish yo'q. Pastga yozib gaplashing.");
 
 /* ================= words: spaced repetition ================= */
@@ -1312,7 +1344,7 @@ async function initTelegram(){
   try {
     const r = await api('/api/me'); const j = await r.json(); quota = j.quota; renderQuota(); renderRemind(j.remind || []); serverVoice = j.voice !== false; syncBase = +j.now || Date.now(); synced = true; if (j.admin) initAdmin();
     const s = j.state || {};
-    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
+    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); paintTalkMode(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
     SYNC_KEYS.forEach(k => { if (s[k] != null) try { localStorage.setItem('qumri_'+k, JSON.stringify(s[k])); } catch(e){} });
     $('level').value = settings.level; $('goal').value = String(settings.goal); $('rate').value = String(settings.rate);
     renderGoal(); renderBadge(); renderTopics(); startTalk(false); setTimeout(testNudge, 1200);
