@@ -123,7 +123,11 @@ function mergeState(cur, s, base) {
     if ((cur.lesson.day || '') > (s.lesson.day || '')) out.lesson = cur.lesson;
     else if (cur.lesson.day === s.lesson.day) out.lesson = { day: s.lesson.day, done: [...new Set((s.lesson.done || []).concat(cur.lesson.done || []))], talk: Math.max(+s.lesson.talk || 0, +cur.lesson.talk || 0) };
   }
-  if (cur.speak && s.speak) out.speak = Object.assign({}, s.speak, { done: [...new Set((s.speak.done || []).concat(cur.speak.done || []))].sort((a, b) => a - b) });
+  if (cur.speak && s.speak) {
+    const maxOf = (a, b) => { const o = Object.assign({}, a || {}); Object.keys(b || {}).forEach((k) => { const x = o[k], y = b[k]; const tot = (v) => Object.values(v || {}).reduce((a, n) => a + (typeof n === 'number' ? n : 0), 0); o[k] = !x ? y : (tot(y) > tot(x) ? y : x); }); return o; };
+    out.speak = Object.assign({}, s.speak, { done: [...new Set((s.speak.done || []).concat(cur.speak.done || []))].sort((a, b) => a - b),
+      ph: maxOf(cur.speak.ph, s.speak.ph), act: maxOf(cur.speak.act, s.speak.act), wd: [...new Set((s.speak.wd || []).concat(cur.speak.wd || []))] });
+  }
   if (Array.isArray(cur.lessonDays) && Array.isArray(s.lessonDays)) out.lessonDays = [...new Set(cur.lessonDays.concat(s.lessonDays))].sort().slice(-400);
   if (Array.isArray(s.tests) || Array.isArray(cur.tests)) {
     const all = new Map(); (cur.tests || []).concat(s.tests || []).forEach((x) => x && x.day && all.set(x.day + '|' + (x.at || 0), x));
@@ -182,7 +186,17 @@ function cleanState(s) {
   if (s.speak && typeof s.speak === 'object') {
     const r = s.speak.role;
     out.speak = { done: [...new Set((Array.isArray(s.speak.done) ? s.speak.done : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 30))].sort((a, b) => a - b), started: !!s.speak.started,
-      role: r && Number.isInteger(r.d) && r.d >= 0 && r.d < 30 && day(r.day) ? { d: r.d, day: r.day, n: Math.max(0, Math.min(99, +r.n || 0)) } : null };
+      role: r && day(r.day) && Number.isInteger(r.w) && r.w >= 0 && r.w < 20 ? { w: r.w, day: r.day, n: Math.max(0, Math.min(99, +r.n || 0)) }
+        : r && Number.isInteger(r.d) && r.d >= 0 && r.d < 30 && day(r.day) ? { d: r.d, day: r.day, n: Math.max(0, Math.min(99, +r.n || 0)) } : null };
+    /* results of each phrase ("day.index" -> tries, right, used in chat, last day), work role-plays done, activity per day */
+    const num = (v) => Math.max(0, Math.min(9999, Math.floor(+v || 0)));
+    const ph = {};
+    if (s.speak.ph && typeof s.speak.ph === 'object') Object.keys(s.speak.ph).filter((k) => /^\d{1,2}\.\d{1,2}$/.test(k)).slice(0, 400).forEach((k) => { const v = s.speak.ph[k] || {}; ph[k] = { n: num(v.n), ok: num(v.ok), u: num(v.u) }; if (day(v.last)) ph[k].last = v.last; if (day(v.lu)) ph[k].lu = v.lu; });
+    out.speak.ph = ph;
+    out.speak.wd = [...new Set((Array.isArray(s.speak.wd) ? s.speak.wd : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 20))];
+    const act = {};
+    if (s.speak.act && typeof s.speak.act === 'object') Object.keys(s.speak.act).filter(day).sort().slice(-60).forEach((k) => { const v = s.speak.act[k] || {}; act[k] = { r: num(v.r), ok: num(v.ok), u: num(v.u), p: num(v.p) }; });
+    out.speak.act = act;
   }
   if (typeof s.lastDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.lastDay)) out.lastDay = s.lastDay;
   Object.keys(out).forEach((k) => out[k] === undefined && delete out[k]);

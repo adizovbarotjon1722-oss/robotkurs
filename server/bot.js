@@ -76,7 +76,24 @@ function weekReport(st) {
   if (w1) t += `\n🗣 Gapirish tezligi: <b>${w1} so'z/daqiqa</b>${w0 ? (w1 > w0 ? ` ⬆️ (+${w1 - w0})` : w1 < w0 ? ` (o'tgan hafta ${w0})` : '') : ''}`;
   t += `\n📝 Yangi xatolar: ${newM} ta, o'zlashtirilgan: ${learned} ta`;
   if (weak.length) t += `\n🎯 Shu hafta e'tibor bering: <b>${weak.map((x) => esc(x.label)).join(', ')}</b>`;
+  t += phraseWeek(st, now);
   t += '\n\n' + (active >= 5 ? "Zo'r hafta! Shu sur'atda davom eting 💪" : active >= 2 ? "Yaxshi boshlanish. Keyingi hafta har kuni 10 daqiqadan gaplashib ko'ramiz?" : "Bu hafta kam gaplashdik. Ertaga atigi 5 daqiqadan boshlaymiz, kelishdikmi?");
+  return t;
+}
+/* "Tez gapirish" part of the weekly report: phrases reviewed, used in the chat, work role-plays, the easy and the hard ones */
+function phraseWeek(st, days) {
+  const sp = st.speak || {}, act = sp.act || {}, ph = sp.ph || {};
+  const sum = (f) => days.reduce((a, d) => a + ((act[d] || {})[f] || 0), 0);
+  const r = sum('r'), ok = sum('ok'), u = sum('u'), p = sum('p');
+  const item = (k) => { const [d, i] = k.split('.').map(Number); const x = SPEAK.days[d] && SPEAK.days[d].list[i]; return x ? x.split('|').map((v) => v.replace('{name}', 'Alex')) : null; };
+  const from = days.slice().sort()[0];
+  const all = Object.keys(ph).map((k) => ({ k, s: ph[k], x: item(k) })).filter((o) => o.x && (o.s.n || o.s.u));
+  const free = all.filter((o) => (o.s.u && o.s.lu >= from) || (o.s.n >= 2 && o.s.ok / o.s.n >= 0.8));
+  const hard = all.filter((o) => o.s.n >= 1 && o.s.ok / o.s.n < 0.6 && !free.includes(o));
+  if (!r && !u && !p && !free.length && !hard.length) return (sp.done || []).length ? "\n\n🚀 <b>Tez gapirish</b>: bu hafta iboralar takrorlanmadi. /ibora" : '';
+  let t = `\n\n🚀 <b>Tez gapirish</b>\n🔁 Takrorlangan iboralar: ${r} ta (${r ? Math.round(ok / r * 100) : 0}% to'g'ri)\n💬 Suhbatda ishlatilgan: ${u} ta\n💼 Ishdagi rolli suhbatlar: ${p} ta`;
+  if (free.length) t += `\n✅ Erkin ishlatayotganlaringiz:\n${free.slice(0, 4).map((o) => '• ' + esc(o.x[0])).join('\n')}`;
+  if (hard.length) t += `\n🎯 Qiyin bo'layotganlari:\n${hard.slice(0, 4).map((o) => '• <b>' + esc(o.x[0]) + '</b> — ' + esc(o.x[1])).join('\n')}`;
   return t;
 }
 async function cmdReport(msg, user) { await say(msg.chat.id, weekReport(db.getState(user.id)), { reply_markup: appKeyboard() }); }

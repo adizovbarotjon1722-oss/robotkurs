@@ -639,9 +639,11 @@ async function send(text, dur){
   addMsg('me', text); setEmo('thinking'); status('thinking', cname() + " o'ylayapti…"); $('talk').classList.add('busy');
   turns.push({ role:'user', content:text }); activity();
   try {
-    const raw = await ai('chat', { topic, style:settings.style, corrections:settings.corrections, lang:settings.lang, about:settings.about || '', weak:P.weakOf(mistakes).map(x => x.cat), level:settings.level, turns:turns.slice(-20), learning:learningWords(), character:settings.char.id, name:cname(), speakDay:speakChatDay(), roleplay:!!(spState.role && spState.role.day === today()) });
+    const raw = await ai('chat', { topic, style:settings.style, corrections:settings.corrections, lang:settings.lang, about:settings.about || '', weak:P.weakOf(mistakes).map(x => x.cat), level:settings.level, turns:turns.slice(-20), learning:learningWords(), character:settings.char.id, name:cname(), speakDay:speakChatDay(), roleplay:!!(spState.role && spState.role.day === today() && spState.role.d != null), workRole: spState.role && spState.role.day === today() && spState.role.w != null ? spState.role.w : undefined, roleTurn: spState.role && spState.role.w != null ? (spState.role.n || 0) + 1 : undefined });
     if (!String(raw).trim()) throw Object.assign(new Error('empty'), { code:'empty' });
-    if (spState.role){ spState.role.n = (spState.role.n || 0) + 1; if (spState.role.n >= 10 || spState.role.day !== today()) spState.role = null; speakSave(); }
+    if (spState.role && spState.role.w != null) workTick();
+    else if (spState.role){ spState.role.n = (spState.role.n || 0) + 1; if (spState.role.n >= 10 || spState.role.day !== today()) spState.role = null; speakSave(); }
+    const phUsed = phUsedIn(text);
     const r = parseJSON(raw, { emotion:'happy', reply:raw.trim(), tip:null });
     if (!r.reply) r.reply = "Sorry, can you say that again?";
     const keep = { emotion:r.emotion, reply:r.reply }; if (r.memo && P.TOPICS[topic].game) keep.memo = String(r.memo).slice(0, 300);
@@ -649,6 +651,7 @@ async function send(text, dur){
     LS.set('lastDay', today());
     const used = usedLearning(text, r.used_words);
     if (used.length){ r.praise_uz = (r.praise_uz ? r.praise_uz + ' ' : '') + `🎯 Bugungi so'zni to'g'ri ishlatdingiz: ${used.map(w => w.w).join(', ')}! Yodlandi deb belgiladim.`; feathers($('targets'), 8); }
+    if (phUsed.length) r.praise_uz = (r.praise_uz ? r.praise_uz + ' ' : '') + `🚀 Tayyor iborani ishlatdingiz: «${phUsed.map(x => x.en).join('», «')}»!`;
     renderTargets(); lessonTalkTick();
     r._added = addWords(r.new_words, 'chat'); saveMistakes(tipsOf(r));
     busy = false; $('talk').classList.remove('busy');
@@ -1309,7 +1312,7 @@ async function initTelegram(){
   try {
     const r = await api('/api/me'); const j = await r.json(); quota = j.quota; renderQuota(); renderRemind(j.remind || []); serverVoice = j.voice !== false; syncBase = +j.now || Date.now(); synced = true; if (j.admin) initAdmin();
     const s = j.state || {};
-    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = Object.assign({ done: [], role: null }, s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
+    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
     SYNC_KEYS.forEach(k => { if (s[k] != null) try { localStorage.setItem('qumri_'+k, JSON.stringify(s[k])); } catch(e){} });
     $('level').value = settings.level; $('goal').value = String(settings.goal); $('rate').value = String(settings.rate);
     renderGoal(); renderBadge(); renderTopics(); startTalk(false); setTimeout(testNudge, 1200);
@@ -1457,7 +1460,7 @@ function drillDone(box, title, ok, n, onDone, again){
   if (ok === n) feathers(c, 10);
 }
 /* ---- quick translation: Uzbek sentence, say it in English within 5 seconds ---- */
-function runTranslate(box, n, onDone, given){
+function runTranslate(box, n, onDone, given, onItem){
   const items = given || pickPairs(n); let i = 0, ok = 0;
   refillBank();
   const step = () => {
@@ -1470,6 +1473,7 @@ function runTranslate(box, n, onDone, given){
     const check = t => {
       if (answered) return; answered = true;
       const r = P.compareSpoken(it.en, t); const good = r.score >= 75; if (good) ok++;
+      if (onItem) onItem(it, good, r.score);
       c.querySelectorAll('.drow').forEach(x => x.remove());
       c.append(el('div', 'dsaid', '🗣 ' + t), el('div', good ? 'dres good' : 'dres bad', (good ? "✅ To'g'ri! " : '🔁 ') + r.score + '%'));
       markWords(c, r); c.append(rdEl(it.en, 'rd rdex'));
@@ -1953,16 +1957,97 @@ async function newFun(box, kind){
    Listen → repeat (shadowing) → say it from Uzbek → a role-play in the chat where the companion
    creates moments for exactly these phrases. The chat also nudges today's phrases in every talk. */
 const SPK = window.QumriSpeak || { days: [] };
-let spState = Object.assign({ done: [], role: null }, LS.get('speak', {}));
+function spNorm(v){ const o = Object.assign({ done: [], role: null }, v || {}); ['ph', 'act'].forEach(k => { if (!o[k] || typeof o[k] !== 'object') o[k] = {}; }); if (!Array.isArray(o.wd)) o.wd = []; if (!Array.isArray(o.done)) o.done = []; return o; }
+var spState = spNorm(LS.get('speak', {}));
 const myName = () => { const n = TG && TG.initDataUnsafe && TG.initDataUnsafe.user && TG.initDataUnsafe.user.first_name; return /^[A-Za-z' -]{2,20}$/.test(n || '') ? n : 'Alex'; };
-const spkItems = d => SPK.days[d].list.map(x => { const [en, uz] = x.split('|'); return { en: en.replace('{name}', myName()), uz: uz.replace('{name}', myName()) }; });
+const spkItems = d => SPK.days[d].list.map((x, i) => { const [en, uz] = x.split('|'); return { en: en.replace('{name}', myName()), uz: uz.replace('{name}', myName()), k: d + '.' + i }; });
 /* a ready phrase (3+ words) rather than a single word */
 function isPhr(w){ return !!w && (w.src === 'phrase' || String(w.w || w.en || '').trim().split(/\s+/).length >= 3); }
 let PHB = null;
 function phraseBank(){ if (!PHB) PHB = SPK.days.flatMap((d, i) => spkItems(i).map(x => ({ w: x.en, uz: x.uz, src: 'phrase' }))); return PHB; }
 const speakCur = () => { for (let d = 0; d < SPK.days.length; d++) if (!spState.done.includes(d)) return d; return -1; };
 /* the day the chat should nudge: today's unfinished one, or the last one finished */
-function speakChatDay(){ if (!spState.done.length) return undefined; const c = speakCur(); return spState.role && spState.role.day === today() ? spState.role.d : c >= 0 && spState.started ? c : spState.done[spState.done.length - 1]; }
+function speakChatDay(){ if (!spState.done.length) return undefined; const c = speakCur(); return spState.role && spState.role.day === today() && spState.role.d != null ? spState.role.d : c >= 0 && spState.started ? c : spState.done[spState.done.length - 1]; }
+/* ---- results of each phrase: tries, right answers, uses in the chat; activity per day for the weekly report ---- */
+function actAdd(f, n){ const t = today(), a = spState.act[t] = spState.act[t] || { r:0, ok:0, u:0, p:0 }; a[f] = (a[f] || 0) + (n || 1);
+  const keys = Object.keys(spState.act).sort(); while (keys.length > 60) delete spState.act[keys.shift()]; }
+function phMark(k, good){ const v = spState.ph[k] = spState.ph[k] || { n:0, ok:0, u:0 }; v.n++; if (good) v.ok++; v.last = today(); actAdd('r'); if (good) actAdd('ok'); speakSave(); }
+/* every phrase of the finished days, with its results */
+function phAll(){ return spState.done.flatMap(spkItems).map(x => Object.assign(x, { s: spState.ph[x.k] || { n:0, ok:0, u:0 } })); }
+const phScore = s => (s.ok + (s.u || 0) + 1) / (s.n + (s.u || 0) + 2);
+/* the hardest first; ones not seen for a long time come back too */
+function phPick(n){
+  const t = today(), all = phAll().filter(x => x.s.last !== t);
+  const age = x => x.s.last ? Math.min(14, (Date.parse(t) - Date.parse(x.s.last)) / 864e5) : 14;
+  return all.map(x => [phScore(x.s) - age(x) * 0.03 + Math.random() * 0.05, x]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
+}
+function runPhraseReview(box, n, onDone){
+  const items = phPick(n);
+  if (!items.length) return onDone ? onDone() : renderSpeak(box);
+  runTranslate(box, items.length, onDone || (() => renderSpeak(box)), items, (it, good) => phMark(it.k, good));
+}
+/* a finished phrase said in the chat counts as "used freely" */
+const phNorm = t => ' ' + String(t || '').toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+function phUsedIn(text){
+  const said = phNorm(text), out = [];
+  for (const x of phAll()){
+    const core = phNorm(x.en.split('…')[0]);
+    if (core.trim().split(' ').length < 3 || !said.includes(core)) continue;
+    const v = spState.ph[x.k] = spState.ph[x.k] || { n:0, ok:0, u:0 };
+    v.u = (v.u || 0) + 1; v.lu = today(); actAdd('u'); out.push(x);
+    if (out.length >= 2) break;
+  }
+  if (out.length) speakSave();
+  return out;
+}
+function weekReport(){
+  const from = addDays(-6), days = Object.keys(spState.act).filter(d => d >= from);
+  const sum = f => days.reduce((a, d) => a + (spState.act[d][f] || 0), 0);
+  const all = phAll().filter(x => x.s.n || x.s.u);
+  const free = all.filter(x => (x.s.u && x.s.lu >= from) || (x.s.n >= 2 && x.s.ok / x.s.n >= 0.8)).sort((a, b) => phScore(b.s) - phScore(a.s));
+  const hard = all.filter(x => x.s.n >= 1 && x.s.ok / x.s.n < 0.6 && !free.includes(x)).sort((a, b) => phScore(a.s) - phScore(b.s));
+  return { r: sum('r'), ok: sum('ok'), u: sum('u'), p: sum('p'), days: days.length, free, hard, learned: spState.done.length * 10 };
+}
+function weekCard(box){
+  const w = weekReport(), c = el('div', 'dcard');
+  c.append(el('div', 'dstep', "📈 Haftalik natija · so'nggi 7 kun"));
+  const pct = w.r ? Math.round(w.ok / w.r * 100) : 0;
+  c.append(el('div', 'note', `🔁 Takrorlangan: ${w.r} ta (${pct}% to'g'ri) · 💬 Suhbatda ishlatilgan: ${w.u} ta · 💼 Rolli suhbat: ${w.p} ta · 📅 Faol kunlar: ${w.days}/7`));
+  if (w.free.length){ c.append(el('b', null, "✅ Erkin ishlatayotganlaringiz:")); w.free.slice(0, 5).forEach(x => c.append(el('div', 'note', '• ' + x.en))); }
+  if (w.hard.length){ c.append(el('b', null, "🎯 Qiyin bo'layotganlari:")); w.hard.slice(0, 5).forEach(x => c.append(el('div', 'note', '• ' + x.en + ' — ' + x.uz)));
+    c.append(btn('btn', "Qiyinlarini mashq qilish →", () => runTranslate(box, Math.min(5, w.hard.length), () => renderSpeak(box), w.hard.slice(0, 5), (it, good) => phMark(it.k, good)))); }
+  if (!w.r && !w.u && !w.p) c.append(el('div', 'note', "Bu hafta hali mashq yo'q. Pastdagi «Iboralarni takrorlash»dan boshlang."));
+  return c;
+}
+/* ---- "Ishdagi vaziyatlar": about one minute, 5 answers, the companion plays the other person ---- */
+const WORK = SPK.work || [];
+function renderWork(box, w){
+  box.innerHTML = ''; stopSpeaking();
+  const sc = WORK[w], c = el('div', 'dcard ep');
+  const items = sc.list.map((x, i) => { const [en, uz] = x.split('|'); return { en, uz }; });
+  c.append(el('div', 'dstep', `💼 Ishdagi vaziyat · 1 daqiqa · 5 ta javob`), el('div', 'dtitle', sc.ic + ' ' + sc.t), el('p', 'note', sc.uz + ` ${cname()} ikkinchi odam rolini o'ynaydi. Avval kalit iboralarni tinglang.`));
+  const list = el('div', 'eplines showuz');
+  items.forEach(x => { const r = el('div', 'epl n'); r.append(el('div', 'en', x.en), rdEl(x.en, 'rd rdex'), el('div', 'uz', x.uz)); r.onclick = () => speakParts([{ text: x.en, rate: 0.85 }]); list.append(r); });
+  c.append(list);
+  const row = el('div', 'drow');
+  row.append(btn('btn primary', "🗣 Suhbatni boshlash", () => {
+    stopSpeaking(); spState.role = { w, day: today(), n: 0 }; speakSave();
+    const r = { emotion: 'happy', reply: sc.go };
+    turns.push({ role: 'assistant', content: JSON.stringify(r) }); saveChat();
+    setRoom('talk'); qMsg(Object.assign({ praise_uz: `💼 ${sc.t} · 5 ta javob bering` }, r)); speakTurn(r, true);
+  }), btn('btn', '← Orqaga', () => { stopSpeaking(); renderSpeak(box); }));
+  c.append(row); box.append(c);
+}
+/* called after each chat answer during a work role-play */
+function workTick(){
+  const r = spState.role; if (!r || r.w == null) return;
+  r.n = (r.n || 0) + 1;
+  if (r.n >= 5 || r.day !== today()){
+    if (r.n >= 5){ if (!spState.wd.includes(r.w)) spState.wd.push(r.w); actAdd('p'); setTimeout(() => addMsg('q', "✅ Rolli suhbat tugadi! «Mashq → Tez gapirish»da boshqa vaziyatni tanlang.").classList.add('sys'), 300); }
+    spState.role = null;
+  }
+  speakSave();
+}
 function speakSave(){ LS.set('speak', spState); }
 function speakFinish(d){
   if (!spState.done.includes(d)){ spState.done.push(d); spState.done.sort((a, b) => a - b); }
@@ -1978,6 +2063,19 @@ function renderSpeak(box){
   if (cur >= 0){ const d = SPK.days[cur]; c.append(btn('btn primary big', `${d.ic} ${cur + 1}-kun: ${d.t} →`, () => runSpeakDay(box, cur))); }
   else c.append(el('div', 'dres good', "🎉 Hamma 30 kun tugadi! Istalgan kunni qayta takrorlang."));
   box.append(c);
+  if (spState.done.length){
+    const rv = el('div', 'dcard');
+    rv.append(el('div', 'dstep', "🔁 Iboralarni takrorlash · eng qiyinlari birinchi"), el('p', 'note', `O'zbekchasini ko'rasiz, inglizchasini ovoz bilan aytasiz. O'tilgan ${spState.done.length * 10} ta iboradan 5 tasi.`));
+    rv.append(btn('btn primary', "🔁 5 ta iborani takrorlash →", () => runPhraseReview(box, 5)));
+    box.append(rv, weekCard(box));
+  }
+  if (WORK.length){
+    box.append(el('div', 'dstep', `💼 Ishdagi vaziyatlar · ${spState.wd.length}/${WORK.length} · 1 daqiqalik rolli suhbatlar`));
+    const wg = el('div', 'spgrid');
+    WORK.forEach((x, i) => { const b = btn('spd' + (spState.wd.includes(i) ? ' done' : ''), '', () => renderWork(box, i)); b.append(el('span', null, x.ic), el('b', null, x.t)); wg.append(b); });
+    box.append(wg);
+  }
+  box.append(el('div', 'dstep', "📅 30 kunlik iboralar"));
   const grid = el('div', 'spgrid');
   SPK.days.forEach((d, i) => { const b = btn('spd' + (spState.done.includes(i) ? ' done' : '') + (i === cur ? ' cur' : ''), '', () => runSpeakDay(box, i)); b.append(el('span', null, d.ic), el('b', null, (i + 1) + '. ' + d.t)); grid.append(b); });
   box.append(grid);
@@ -2024,7 +2122,7 @@ function speakRolePlay(box, d, onDone){
 }
 /* ---- the daily 10-minute lesson ---- */
 const LESSON = [
-  { id:'phrases', ic:'🚀', t:'Iboralar', d:'4 daq' },
+  { id:'phrases', ic:'🚀', t:'Iboralar', d:'5 daq' },
   { id:'words', ic:'📚', t:"So'zlar", d:'2 daq' },
   { id:'translate', ic:'⚡', t:'Tez tarjima', d:'2 daq' },
   { id:'talk', ic:'🗣', t:'Suhbat (3 ta javob)', d:'3 daq' },
@@ -2049,6 +2147,9 @@ function runLesson(box){
   if (next.id === 'words'){ if (!due().length){ lessonMark('words'); return go(); } return runWordCheck(box, 6, fin); }
   if (next.id === 'phrases'){
     const d = speakCur();
+    /* first a short review of earlier phrases (once a day), then the new day */
+    const a = spState.act[today()];
+    if (phAll().length >= 10 && !(a && a.r)) return runPhraseReview(box, 5, () => d >= 0 ? runSpeakDay(box, d, fin) : fin());
     if (d >= 0) return runSpeakDay(box, d, fin);
     const pool = shuffle(spState.done.flatMap(spkItems)).slice(0, 6); /* all 30 days done: repeat a mix */
     return runShadow(box, pool, fin);

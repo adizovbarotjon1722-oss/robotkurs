@@ -282,3 +282,8 @@ Server Docker ichida ochiq kodli **Piper** ovozini o'rnatadi (ayol: lessac, erka
 Hech qanday kalit va limit kerak emas. Inglizcha so'zlar, iboralar, hikoyalar va bot eslatmalari shu ovoz bilan o'qiladi;
 OpenAI krediti bo'lsa, avval OpenAI ovozi ishlaydi. So'z va iboralar ovozi `/data/voicecache` ichida saqlanadi (keyingi safar darhol ochiladi).
 O'zbekcha ovoz uchun hali ham Gemini kerak. Sozlash: `PIPER_VOICE_F`, `PIPER_VOICE_M`, `VOICE_CACHE_MAX`.
+
+## Tez gapirish: takrorlash, ishdagi vaziyatlar, haftalik natija
+- **Iboralarni takrorlash**: har kuni o'tilgan iboralardan 5 tasi (eng qiyinlari va uzoq ko'rilmaganlari birinchi), o'zbekchadan inglizchaga ovoz bilan. Kunlik darsda yangi kundan oldin avtomatik.
+- **Ishdagi vaziyatlar** (`web/speak.js` → `work`): 8 ta 1 daqiqalik rolli suhbat (xavfsizlik brifingi, stand-up, mijozga kechikish, texnik muammo, narx kelishish, intervyu, konsultant tekshiruvi, rahbarga hisobot), har birida 6 ta kalit ibora. 5-javobda hamroh suhbatni yakunlab, o'zbekcha baho beradi.
+- **Haftalik natija**: ilovada "Tez gapirish" ichida, botda /report va yakshanba 20:00 hisobotida. Suhbatda ishlatilgan tayyor iboralar avtomatik sanaladi.
