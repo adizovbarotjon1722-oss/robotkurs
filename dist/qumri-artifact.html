@@ -5526,7 +5526,7 @@ function weekCard(box){
   if (w.free.length){ c.append(el('b', null, "✅ Erkin ishlatayotganlaringiz:")); w.free.slice(0, 5).forEach(x => c.append(el('div', 'note', '• ' + x.en))); }
   if (w.hard.length){ c.append(el('b', null, "🎯 Qiyin bo'layotganlari:")); w.hard.slice(0, 5).forEach(x => c.append(el('div', 'note', '• ' + x.en + ' — ' + x.uz)));
     c.append(btn('btn', "Qiyinlarini mashq qilish →", () => runTranslate(box, Math.min(5, w.hard.length), () => renderSpeak(box), w.hard.slice(0, 5), (it, good) => phMark(it.k, good)))); }
-  if (!w.r && !w.u && !w.p) c.append(el('div', 'note', "Bu hafta hali mashq yo'q. Pastdagi «Iboralarni takrorlash»dan boshlang."));
+  if (!w.r && !w.u && !w.p) c.append(el('div', 'note', "Bu hafta hali mashq yo'q. Yuqoridagi «5 ta iborani takrorlash»dan boshlang."));
   return c;
 }
 /* ---- "Ishdagi vaziyatlar": about one minute, 5 answers, the companion plays the other person ---- */
