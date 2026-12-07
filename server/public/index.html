@@ -242,6 +242,10 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .recapb{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 11px;font-size:12.5px;font-weight:700;color:var(--teal-deep)}
 
 .controls{flex:none;display:grid;grid-template-columns:44px 1fr 44px;align-items:center;justify-items:center;padding-block:8px 4px}
+.wsubl{border:0;background:none;padding:0;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+.lwords{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:60vh;overflow:auto}
+.lword{text-align:left;border:1px solid var(--line);background:var(--card,transparent);color:var(--ink);border-radius:12px;padding:9px 12px;font:inherit}
+.lword small{opacity:.6}
 .talk{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
 .talk.hold{transform:scale(1.12);background:var(--coral,#e8604c)}
 .talk{position:relative;width:84px;height:84px;border-radius:50%;border:0;background:var(--teal);color:#fff;display:grid;place-items:center;box-shadow:0 10px 26px -8px var(--teal);transition:transform .15s,background .2s}
@@ -3740,8 +3744,14 @@ function stopSpeaking(){
 const MOOD = { excited:'very excited and bubbly', proud:'proud and cheering', love:'soft and affectionate', gentle:'gentle and patient', sad:'soft and caring', surprised:'surprised and amazed', laughing:'giggling and playful', thinking:'curious and thoughtful' };
 const ttsCache = new Map();
 async function ttsBlob(text, uz, g){
-  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = voice + settings.style + (uz?'u':'e') + emo + '|' + text;
+  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = voice + settings.style + (uz?'u':'e') + '|' + text; /* not by mood: the same word must not be fetched again when the face changes */
   if (ttsCache.has(key)) return ttsCache.get(key);
+  /* the promise is kept, so a word asked for twice (prefetch + play) is fetched once */
+  const job = ttsFetch(text, uz, emo, voice).catch(e => { ttsCache.delete(key); throw e; });
+  if (ttsCache.size > 200) ttsCache.delete(ttsCache.keys().next().value);
+  ttsCache.set(key, job); return job;
+}
+async function ttsFetch(text, uz, emo, voice){
   let r;
   /* never wait long for a voice: a slow Uzbek voice used to freeze "listen to all" */
   if (SERVER) r = await api('/api/tts', { text, uz:!!uz, emotion:emo, speed:+settings.rate, voice, style:settings.style }, undefined, uz ? 9000 : 20000);
@@ -3751,7 +3761,12 @@ async function ttsBlob(text, uz, g){
         instructions:(uz ? 'Speak in Uzbek (the text is Uzbek in Latin script), like a caring friend. ' : 'Speak natural, relaxed conversational English like a friend on a phone call. ') + 'You are ' + cname() + ', ' + (P.CHARACTERS[settings.char.id] || P.CHARACTERS.qumri).persona + '. ' + (uz ? '' : 'Speaking style: ' + styleDef().tts + '. ') + 'Mood: ' + (MOOD[emo] || 'cheerful and warm') + '.' }) });
     if (!r.ok) throw new Error('tts');
   }
-  const b = await r.blob(); if (ttsCache.size > 60) ttsCache.clear(); ttsCache.set(key, b); return b;
+  return r.blob();
+}
+/* fetch the next sounds in the background, so a word plays the moment it is asked for */
+function prefetchVoice(texts){
+  if (!useAIVoice()) return;
+  texts.filter(Boolean).slice(0, 4).forEach((t, i) => setTimeout(() => ttsBlob(String(t).replace(/\(.*?\)/g, '').trim(), false).catch(() => {}), i * 150));
 }
 /* one audio element for all speech: phones allow it to play once the user has touched the screen */
 let player = null, playerAn = null, playerGain = null, audioUnlocked = false;
@@ -3782,14 +3797,18 @@ function lipSync(audio){
   } catch(e){}
 }
 function sayAI(text, uz, g, pr){
-  return ttsBlob(text, uz, g).then(b => new Promise(res => {
+  return ttsBlob(text, uz, g).then(async b => {
+    /* the audio path must be awake before playing, or the start of the sentence is lost */
+    try { if (actx && actx.state === 'suspended') await Promise.race([actx.resume(), sleep(400)]); } catch(e){}
+    return b;
+  }).then(b => new Promise(res => {
     const url = URL.createObjectURL(b); audioEl = getPlayer(); audioEl.src = url;
     try { audioEl.playbackRate = Math.max(0.6, Math.min(1.5, pr || 1)); audioEl.preservesPitch = true; } catch(e){}
     applyVolume();
     let fin = false, guard = setTimeout(() => done(), 25000);
     const done = () => { if (fin) return; fin = true; clearTimeout(guard); URL.revokeObjectURL(url); res(); };
     /* some phones never fire "ended": stop waiting a moment after the clip should be over */
-    audioEl.onloadedmetadata = () => { const d = audioEl.duration; if (isFinite(d) && d > 0){ clearTimeout(guard); guard = setTimeout(done, d * 1000 / (audioEl.playbackRate || 1) + 2500); } };
+    const a = audioEl; a.onloadedmetadata = () => { const d = a.duration; if (isFinite(d) && d > 0){ clearTimeout(guard); guard = setTimeout(done, d * 1000 / (a.playbackRate || 1) + 2500); } };
     audioEl.onended = audioEl.onerror = done;
     lipSync(audioEl);
     audioEl.play().catch(() => { status('', "Ovozni yoqish uchun ekranga bir marta bosing 🔊"); audioUnlocked = false; done(); });
@@ -4308,8 +4327,7 @@ function renderPractice(){
   const box = $('practice'); box.innerHTML = '';
   if (wmode === 'mistakes'){ $('wSub').textContent = `${mistakes.length} ta xato · ${mistakes.filter(m => (m.ok||0) >= 2).length} tasi o'zlashtirildi`; return renderMistakes(box); }
   if (wmode !== 'voice') coreDaily();
-  const wk = due().filter(weekly).length;
-  $('wSub').textContent = `${due().length} ta takrorlash` + (wk ? ` (shundan ${wk} tasi haftalik takror)` : '') + ` · ${words.filter(w => w.box >= 4).length} ta yodlangan`;
+  wSubPaint();
   if (!words.length){
     const d = el('div','done'); d.append(el('div','big',"Keling, so'z yig'amiz!"), el('div','note',"Pastdan to'plam tanlang yoki hamrohingiz bilan gaplashing: suhbatdagi yangi so'zlar shu yerga o'zi tushadi.")); box.append(d); return;
   }
@@ -4350,9 +4368,35 @@ function renderCard(box){
   box.append(rate);
   if (!cur.box && !cur.seen){ const k = btn('knew', "Bu so'zni oldindan bilaman, o'tkazib yuborish", () => next(card, 'known')); box.append(k); }
   setTimeout(() => speak(cur.w, 0.85), 250);
+  prefetchVoice([cur.ex, queue[1] && queue[1].w, queue[1] && queue[1].ex]);
+}
+/* the line under "So'zlar": counted fresh after every answer.
+   takrorlash = seen before and due now, yangi = never studied yet, yodlangan = passed reviews over 5+ days (box 4+) */
+function isLearned(w){ return (w.box || 0) >= 4; }
+function wSubPaint(){
+  const d = due(), rev = d.filter(w => w.seen).length, neu = d.length - rev, wk = d.filter(weekly).length, learned = words.filter(isLearned).length;
+  const sub = $('wSub'); sub.innerHTML = '';
+  const part = (t, fn) => { const b = el('button', 'wsubl', t); b.type = 'button'; b.onclick = fn; return b; };
+  sub.append(part(`${rev} ta takrorlash` + (wk ? ` (${wk} tasi haftalik)` : ''), () => { wmode = 'cards'; queue = []; renderPractice(); }), document.createTextNode(' · '));
+  if (neu) sub.append(part(`${neu} ta yangi`, () => { wmode = 'cards'; queue = []; renderPractice(); }), document.createTextNode(' · '));
+  sub.append(part(`${learned} ta yodlangan`, renderLearned));
+}
+/* the learned words, newest first, each can be heard; tapping the count opens this */
+function renderLearned(){
+  stopDrill && stopDrill();
+  const box = $('practice'); box.innerHTML = '';
+  const list = words.filter(isLearned).sort((a, b) => (b.t || 0) - (a.t || 0));
+  const c = el('div', 'dcard');
+  c.append(el('div', 'dstep', `✅ Yodlangan so'zlar · ${list.length} ta`), el('p', 'note', "Kamida 4 marta to'g'ri takrorlangan so'zlar (oxirgisi 5+ kun oraliqda). Ular unutilmasligi uchun haftada bir qaytib keladi. So'zni bosing, eshiting."));
+  const ul = el('div', 'lwords');
+  list.forEach(w => { const r = btn('lword', '', () => speakParts([{ text: w.w, rate: 0.85 }])); r.append(el('b', null, w.w), el('span', null, ' — ' + w.uz), el('small', null, w.due ? ' · keyingi takror: ' + w.due : '')); ul.append(r); });
+  if (!list.length) ul.append(el('p', 'note', "Hali yodlangan so'z yo'q. Har kuni takrorlang: so'z 4 marta to'g'ri topilgach shu yerga tushadi."));
+  c.append(ul, btn('btn', '← Orqaga', () => { queue = []; renderPractice(); }));
+  box.append(c);
 }
 function next(card, ok){
   grade(cur, ok); queue.shift(); if (!ok) queue.push(cur); else sessionOk++;
+  wSubPaint();
   if (ok && TG && TG.HapticFeedback) try { TG.HapticFeedback.notificationOccurred('success'); } catch(e){}
   if (card){ card.classList.add(ok ? 'out-r' : 'out-l'); setTimeout(renderPractice, 300); } else renderPractice();
   renderBadge(); renderWordList(); renderCourse();
@@ -4368,6 +4412,7 @@ function renderQuiz(box){
   qz.append(el('div','box', reverse ? 'Inglizchasini toping' : "Ma'nosini toping"), el('div','qword', reverse ? cur.uz : cur.w));
   if (!reverse) qz.append(rdEl(cur.w));
   if (!reverse) setTimeout(() => speak(cur.w, 0.85), 250);
+  prefetchVoice([queue[1] && queue[1].w]);
   let answered = false;
   opts.forEach(o => {
     const b = btn('opt', reverse ? o.w : o.uz, () => {
@@ -4791,7 +4836,7 @@ function renderDays(){
   const box = $('days'); box.innerHTML = '';
   for (let i = 13; i >= 0; i--){ const k = addDays(-i), m = mins(k); const c = el('i', (m >= +settings.goal ? 'l2' : m >= 1 ? 'l1' : '') + (i === 0 ? ' today' : '')); c.title = `${k}: ${m} daqiqa`; box.append(c); }
   const total = Math.floor(Object.values(days).reduce((a,b) => a+b, 0)/60000);
-  $('statLine').textContent = `${streak()} kun ketma-ket · bugun ${mins(today())} daqiqa · jami ${total} daqiqa · ${words.filter(w => w.box >= 4).length} ta so'z yodlangan`;
+  $('statLine').textContent = `${streak()} kun ketma-ket · bugun ${mins(today())} daqiqa · jami ${total} daqiqa · ${words.filter(isLearned).length} ta so'z yodlangan`;
 }
 $('level').value = settings.level; $('goal').value = String(settings.goal); $('rate').value = String(settings.rate);
 $('corrections').value = settings.corrections; $('calm').checked = settings.calm === false;
@@ -5059,6 +5104,7 @@ function runShadow(box, items, onDone){
     }, 'Takrorlash');
     c.append(btn('tool', "⏭ O'tkazib yuborish", () => { stopListen(); stopSpeaking(); i++; step(); }));
     box.append(c); play(settings.rate);
+    prefetchVoice([items[i + 1] && items[i + 1].en]);
   };
   step();
 }
@@ -5634,12 +5680,13 @@ function runSpeakDay(box, d, onDone){
   spState.started = true; speakSave();
   c.append(el('div', 'dstep', `🚀 ${d + 1}-kun · 10 ta ibora · 1) tinglang 2) takrorlang 3) o'zbekchadan ayting 4) suhbatda ishlating`), el('div', 'dtitle', day.ic + ' ' + day.t));
   let run = 0;
-  const playAll = async () => { const my = ++run; for (let i = 0; i < items.length && run === my; i++){ mark(i); await speakParts([{ text: items[i].en, rate: 0.85, pause: 350 }, { text: items[i].uz, uz: true, force: true, pause: 350 }, { text: items[i].en, rate: 0.85 }]); if (run === my) await sleep(700); } mark(-1); };
+  const playAll = async () => { const my = ++run; for (let i = 0; i < items.length && run === my; i++){ mark(i); prefetchVoice([items[i + 1] && items[i + 1].en]); await speakParts([{ text: items[i].en, rate: 0.85, pause: 350 }, { text: items[i].uz, uz: true, force: true, pause: 350 }, { text: items[i].en, rate: 0.85 }]); if (run === my) await sleep(700); } mark(-1); };
   const ctl = el('div', 'drow epctl');
   ctl.append(btn('btn', '▶ Hammasini tinglash', playAll), btn('btn', '⏹', () => { run++; stopSpeaking(); mark(-1); }), volBtn()); c.append(ctl);
   const list = el('div', 'eplines showuz');
   const rows = items.map((x, i) => { const r = el('div', 'epl n'); r.append(el('div', 'en', x.en), rdEl(x.en, 'rd rdex'), el('div', 'uz', x.uz)); r.onclick = () => { run++; mark(i); speakParts([{ text: x.en, rate: 0.85 }]); }; list.append(r); return r; });
   const mark = i => rows.forEach((r, k) => r.classList.toggle('cur', k === i));
+  prefetchVoice(items.slice(0, 4).map(x => x.en));
   c.append(list);
   const go = el('div', 'drow');
   const stop = () => { run++; stopSpeaking(); };

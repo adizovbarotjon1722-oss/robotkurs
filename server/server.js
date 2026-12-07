@@ -267,7 +267,7 @@ async function apiRoute(req, res, url) {
     return json(res, 200, out);
   }
   if (url.pathname === '/api/tts') {
-    if (!allow('tts' + user.id, 30)) return json(res, 429, { error: 'rate_limited' });
+    if (!allow('tts' + user.id, 120)) return json(res, 429, { error: 'rate_limited' });
     const b = await readJson(req, 8 * 1024);
     const mp3 = await S.tts(user, b.text, !!b.uz, String(b.emotion || ''), b.speed, 'mp3', String(b.voice || ''), String(b.style || ''));
     return send(res, 200, mp3, { 'content-type': mp3.mime || 'audio/mpeg', 'cache-control': 'private, max-age=600' });
