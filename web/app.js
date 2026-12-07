@@ -74,7 +74,7 @@ function rdEl(t, cls){
 function pushState(){ syncT = null; if (!synced) return; const d = { _base: syncBase }; SYNC_KEYS.forEach(k => d[k] = LS.get(k, null)); api('/api/state', d).then(() => { pushTries = 0; }, () => { /* server restarting or no internet: try again a bit later */ if (++pushTries <= 5 && !syncT) syncT = setTimeout(pushState, 10000 * pushTries); }); }
 let pushTries = 0;
 
-const settings = Object.assign({ level:'B1', goal:10, rate:0.95, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto', ptt:true }, LS.get('settings', {}));
+const settings = Object.assign({ level:'B1', goal:10, rate:0.85, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto', ptt:true }, LS.get('settings', {}));
 if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy';
 if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free';
 const styleDef = () => P.pick(P.STYLES, settings.style, P.STYLES.samimiy);
@@ -225,18 +225,25 @@ function stopSpeaking(){
 }
 const MOOD = { excited:'very excited and bubbly', proud:'proud and cheering', love:'soft and affectionate', gentle:'gentle and patient', sad:'soft and caring', surprised:'surprised and amazed', laughing:'giggling and playful', thinking:'curious and thoughtful' };
 const ttsCache = new Map();
-async function ttsBlob(text, uz, g){
-  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = voice + settings.style + (uz?'u':'e') + '|' + text; /* not by mood: the same word must not be fetched again when the face changes */
+/* the speed is made on the server (the voice is synthesised slower), never by speeding up playback:
+   the phone's time-stretching swallowed the first word of the sentence */
+const spd = r => Math.round(Math.max(0.6, Math.min(1.3, +r || +settings.rate || 1)) * 20) / 20;
+/* the speed chosen in settings scales every voice: a part's own rate (0.75 slow repeat, 0.85 words...) is relative to normal 0.95 */
+const RATES = [0.7, 0.8, 0.85, 0.95, 1.05, 1.2], RATE_NAMES = ['Juda sekin', 'Sekin', 'Biroz sekin', "O'rtacha", 'Tez', 'Juda tez'];
+const effRate = base => spd((+base || 0.95) * (+settings.rate || 0.85) / 0.95);
+async function ttsBlob(text, uz, g, speed){
+  speed = spd(uz ? settings.rate : speed);
+  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = 'v3' + voice + settings.style + (uz?'u':'e') + speed + '|' + text; /* not by mood: the same word must not be fetched again when the face changes */
   if (ttsCache.has(key)) return ttsCache.get(key);
   /* the promise is kept, so a word asked for twice (prefetch + play) is fetched once */
-  const job = ttsFetch(text, uz, emo, voice).catch(e => { ttsCache.delete(key); throw e; });
+  const job = ttsFetch(text, uz, emo, voice, speed).catch(e => { ttsCache.delete(key); throw e; });
   if (ttsCache.size > 200) ttsCache.delete(ttsCache.keys().next().value);
   ttsCache.set(key, job); return job;
 }
-async function ttsFetch(text, uz, emo, voice){
+async function ttsFetch(text, uz, emo, voice, speed){
   let r;
   /* never wait long for a voice: a slow Uzbek voice used to freeze "listen to all" */
-  if (SERVER) r = await api('/api/tts', { text, uz:!!uz, emotion:emo, speed:+settings.rate, voice, style:settings.style }, undefined, uz ? 9000 : 20000);
+  if (SERVER) r = await api('/api/tts', { text, uz:!!uz, emotion:emo, speed, voice, style:settings.style }, undefined, uz ? 9000 : 20000);
   else {
     r = await fetch('https://api.openai.com/v1/audio/speech', { method:'POST', headers:{ 'content-type':'application/json', authorization:'Bearer '+settings.oakey.trim() },
       body: JSON.stringify({ model:'gpt-4o-mini-tts', voice, input:text, response_format:'mp3', speed:+settings.rate,
@@ -246,9 +253,9 @@ async function ttsFetch(text, uz, emo, voice){
   return r.blob();
 }
 /* fetch the next sounds in the background, so a word plays the moment it is asked for */
-function prefetchVoice(texts){
+function prefetchVoice(texts, speed){
   if (!useAIVoice()) return;
-  texts.filter(Boolean).slice(0, 4).forEach((t, i) => setTimeout(() => ttsBlob(String(t).replace(/\(.*?\)/g, '').trim(), false).catch(() => {}), i * 150));
+  texts.filter(Boolean).slice(0, 4).forEach((t, i) => setTimeout(() => ttsBlob(String(t).trim(), false, undefined, effRate(speed || 0.85)).catch(() => {}), i * 150));
 }
 /* one audio element for all speech: phones allow it to play once the user has touched the screen */
 let player = null, playerAn = null, playerGain = null, audioUnlocked = false;
@@ -263,7 +270,19 @@ function unlockAudio(){
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch(e){}
 }
 ['pointerdown','touchend','keydown'].forEach(ev => document.addEventListener(ev, unlockAudio, { capture:true, passive:true }));
+/* Android (Telegram's WebView): sound sent through Web Audio starts late and loses its first syllables,
+   so there the plain audio element plays it (its own volume), and the mouth moves by a simple rhythm */
+const PLAIN_AUDIO = /android/i.test(navigator.userAgent);
 function lipSync(audio){
+  if (PLAIN_AUDIO){
+    applyVolume(); q.classList.add('lipsync'); const t0 = performance.now();
+    const loop = () => {
+      if (!audio || audio.paused || audio.ended){ q.style.setProperty('--open', 0); q.classList.remove('lipsync'); return; }
+      const t = (performance.now() - t0) / 1000; q.style.setProperty('--open', Math.max(0, 0.35 + 0.35 * Math.sin(t * 13) * Math.sin(t * 3.1)).toFixed(2)); requestAnimationFrame(loop);
+    };
+    audio.addEventListener('playing', () => requestAnimationFrame(loop), { once: true });
+    return;
+  }
   try {
     actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume();
     if (!playerAn){ const src = actx.createMediaElementSource(audio); playerAn = actx.createAnalyser(); playerAn.fftSize = 512; playerGain = actx.createGain(); src.connect(playerGain); playerGain.connect(playerAn); playerAn.connect(actx.destination); }
@@ -278,14 +297,16 @@ function lipSync(audio){
     requestAnimationFrame(loop);
   } catch(e){}
 }
-function sayAI(text, uz, g, pr){
-  return ttsBlob(text, uz, g).then(async b => {
+function sayAI(text, uz, g, speed){
+  return ttsBlob(text, uz, g, speed).then(async b => {
     /* the audio path must be awake before playing, or the start of the sentence is lost */
     try { if (actx && actx.state === 'suspended') await Promise.race([actx.resume(), sleep(400)]); } catch(e){}
     return b;
   }).then(b => new Promise(res => {
     const url = URL.createObjectURL(b); audioEl = getPlayer(); audioEl.src = url;
-    try { audioEl.playbackRate = Math.max(0.6, Math.min(1.5, pr || 1)); audioEl.preservesPitch = true; } catch(e){}
+    /* only a voice that could not be made at this speed (Gemini/Groq WAV) is slowed down on the phone */
+    const pr = /wav/i.test(b.type || '') ? spd(speed) / spd(settings.rate) : 1;
+    try { audioEl.playbackRate = Math.max(0.6, Math.min(1.5, pr)); audioEl.preservesPitch = true; } catch(e){}
     applyVolume();
     let fin = false, guard = setTimeout(() => done(), 25000);
     const done = () => { if (fin) return; fin = true; clearTimeout(guard); URL.revokeObjectURL(url); res(); };
@@ -342,9 +363,9 @@ async function speakParts(parts, opts){
     if (my !== speakToken) return;
     if (p.onStart) p.onStart();
     if (p.uz && uzAIDown > Date.now() && !uzVoice()){ if (p.onStart) await sleep(Math.min(1800, 300 + p.text.length * 25)); continue; }
-    if (useAIVoice() && !(p.uz && uzAIDown > Date.now())){ try { await sayAI(p.text, p.uz, p.g, p.rate && !p.uz ? p.rate / (+settings.rate || 1) : 1); continue; } catch(e){ if (p.uz){ uzAIDown = Date.now() + 10 * 60000; if (!uzVoice()) continue; } else if (SERVER && e.code !== 'rate_limited' && e.code !== 'slow' && e.code !== 'net') serverVoice = false; } }
+    if (useAIVoice() && !(p.uz && uzAIDown > Date.now())){ try { await sayAI(p.text, p.uz, p.g, effRate(p.rate || opts.rate)); continue; } catch(e){ if (p.uz){ uzAIDown = Date.now() + 10 * 60000; if (!uzVoice()) continue; } else if (SERVER && e.code !== 'rate_limited' && e.code !== 'slow' && e.code !== 'net') serverVoice = false; } }
     if (SERVER && !hasBrowserVoice()){ noVoiceNote(); continue; }
-    await sayBrowser(p.text, p.rate || opts.rate, p.uz, p.g);
+    await sayBrowser(p.text, effRate(p.rate || opts.rate), p.uz, p.g);
     if (p.pause) await sleep(p.pause);
   }
   if (my !== speakToken) return;
@@ -394,6 +415,7 @@ function listenWebSpeech(lang){
   rec.start();
 }
 /* Telegram: record, detect the end of speech by loudness, our server writes it down. */
+function releaseMic(){ try { if (mstream) mstream.getTracks().forEach(t => t.stop()); } catch(e){} mstream = null; }
 let mstream = null, mrec = null, pendingStop = false; /* released before the microphone was ready */
 async function listenRecorder(lang){
   try { mstream = mstream || await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true } }); }
@@ -420,6 +442,9 @@ async function listenRecorder(lang){
   mrec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
   mrec.onstop = async () => {
     const blob = new Blob(chunks, { type: mrec.mimeType || 'audio/webm' });
+    /* close the microphone right away: while it is open, Android stays in "call" mode and its echo
+       canceller cuts the first words of everything the app plays */
+    releaseMic();
     if ((!heard && !(hold && Date.now() - t0 > 700)) || blob.size < 1500) return endListen('');
     $('talk').classList.remove('on','levels'); status('thinking', 'Eshitganimni yozyapman…'); setEmo('thinking');
     try { const r = await api('/api/stt?' + new URLSearchParams({ lang: lang === 'auto' ? 'auto' : 'en', name: cname() }), blob, blob.type || 'audio/webm'); const j = await r.json(); endListen(j.text, j.conf, j.dur); }
@@ -1320,7 +1345,7 @@ function renderDays(){
   const total = Math.floor(Object.values(days).reduce((a,b) => a+b, 0)/60000);
   $('statLine').textContent = `${streak()} kun ketma-ket · bugun ${mins(today())} daqiqa · jami ${total} daqiqa · ${words.filter(isLearned).length} ta so'z yodlangan`;
 }
-$('level').value = settings.level; $('goal').value = String(settings.goal); $('rate').value = String(settings.rate);
+$('level').value = settings.level; $('goal').value = String(settings.goal); renderRate();
 $('corrections').value = settings.corrections; $('calm').checked = settings.calm === false;
 $('ansLang').value = settings.lang; $('gender').value = settings.gender; $('about').value = settings.about || '';
 $('about').onchange = e => { settings.about = e.target.value.trim().slice(0, 200); saveSettings(); };
@@ -1331,7 +1356,17 @@ $('calm').onchange = e => { settings.calm = !e.target.checked; saveSettings(); a
 $('apikey').value = settings.key; $('oakey').value = settings.oakey; $('readUz').checked = settings.readUz;
 $('level').onchange = e => { settings.level = e.target.value; saveSettings(); };
 $('goal').onchange = e => { settings.goal = +e.target.value; saveSettings(); renderGoal(); renderDays(); };
-$('rate').onchange = e => { settings.rate = +e.target.value; saveSettings(); };
+function rateIdx(){ const r = +settings.rate || 0.85; let k = 0; RATES.forEach((x, i) => { if (Math.abs(x - r) < Math.abs(RATES[k] - r)) k = i; }); return k; }
+function renderRate(){ const k = rateIdx(); $('rate').value = String(RATES[k]); const ic = RATES[k] < 0.9 ? '🐢' : RATES[k] > 1 ? '🐇' : '▶'; const t = $('qrateTop'); t.textContent = ic; t.append(el('small', null, RATES[k] + 'x')); t.title = "O'qish tezligi: " + RATE_NAMES[k]; document.querySelectorAll('.qrate').forEach(b => b.textContent = ic + ' ' + RATE_NAMES[k]); }
+function setRate(r, test){ settings.rate = RATES[Math.max(0, RATES.indexOf(+r))] || 0.85; saveSettings(); renderRate(); if (test){ speakParts([{ text: 'This is my reading speed now.' }]); } }
+/* quick button: cycles slow -> fast */
+const nextRate = () => RATES[(rateIdx() + 1) % RATES.length];
+function rateBtn(){ const b = btn('btn qrate', '', () => setRate(nextRate(), true)); b.title = "O'qish tezligi"; setTimeout(renderRate); return b; }
+$('rate').onchange = e => setRate(+e.target.value, true);
+$('qrateTop').onclick = () => setRate(nextRate(), true);
+/* one time: everyone's voice becomes a little slower (the user asked for it); later choices are kept */
+function migrateRate(final){ if (LS.get('rateV', 0) >= 2) return; if (+settings.rate >= 0.9 && +settings.rate <= 1) settings.rate = 0.85; if (final){ LS.set('rateV', 2); saveSettings(); } renderRate(); }
+migrateRate(!SERVER);
 function renderVolume(){ const v = Math.round(vol() * 100); $('volume').value = v; $('volVal').textContent = v + '%'; const ic = v < 35 ? '🔈' : v < 75 ? '🔉' : '🔊'; document.querySelectorAll('.qvol').forEach(b => b.textContent = ic + ' ' + v + '%'); const t = $('qvolTop'); t.textContent = ic; t.append(el('small', null, String(v))); }
 function setVolume(v, test){ settings.volume = Math.max(5, Math.min(100, Math.round(v))) / 100; applyVolume(); renderVolume(); saveSettings(); if (test){ clearTimeout(setVolume.t); setVolume.t = setTimeout(() => speakParts([{ text: 'This is how loud I am now.' }]), 350); } }
 $('volume').oninput = e => setVolume(+e.target.value, false);
@@ -1387,7 +1422,7 @@ async function initTelegram(){
     const s = j.state || {};
     if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); paintTalkMode(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
     SYNC_KEYS.forEach(k => { if (s[k] != null) try { localStorage.setItem('qumri_'+k, JSON.stringify(s[k])); } catch(e){} });
-    $('level').value = settings.level; $('goal').value = String(settings.goal); $('rate').value = String(settings.rate);
+    $('level').value = settings.level; $('goal').value = String(settings.goal); migrateRate(true); renderRate();
     renderGoal(); renderBadge(); renderTopics(); startTalk(false); setTimeout(testNudge, 1200);
     const start = new URLSearchParams(location.search).get('room') || (TG.initDataUnsafe && TG.initDataUnsafe.start_param);
     if (start === 'words' || start === 'drill' || start === 'fun'){ setRoom(start); sync(); }
@@ -1573,7 +1608,7 @@ function runShadow(box, items, onDone){
     c.append(el('div', 'dstep', `🦜 Soya mashqi · ${i + 1}/${items.length} · eshiting va xuddi shunday takrorlang`), txt, rdEl(it.en, 'rd rdex' + (hide ? ' blur' : '')), el('div', 'tquz', it.uz || ''));
     const play = r => speakParts([{ text: it.en, rate: r }]);
     const tools = el('div', 'drow');
-    tools.append(btn('btn', '🔊 Eshitish', () => play(settings.rate)), btn('btn', '🐢 Sekin', () => play(0.7)), btn('tool', hide ? "Matnni ko'rsat" : 'Matnsiz (qiyinroq)', e => { hide = !hide; LS.set('shadowHide', hide); txt.classList.toggle('blur', hide); const rx = c.querySelector('.rdex'); if (rx) rx.classList.toggle('blur', hide); e.target.textContent = hide ? "Matnni ko'rsat" : 'Matnsiz (qiyinroq)'; }));
+    tools.append(btn('btn', '🔊 Eshitish', () => play(0.95)), btn('btn', '🐢 Sekin', () => play(0.7)), btn('tool', hide ? "Matnni ko'rsat" : 'Matnsiz (qiyinroq)', e => { hide = !hide; LS.set('shadowHide', hide); txt.classList.toggle('blur', hide); const rx = c.querySelector('.rdex'); if (rx) rx.classList.toggle('blur', hide); e.target.textContent = hide ? "Matnni ko'rsat" : 'Matnsiz (qiyinroq)'; }));
     c.append(tools);
     let tries = 0;
     sayBox(c, t => {
@@ -1585,8 +1620,8 @@ function runShadow(box, items, onDone){
       else play(0.8);
     }, 'Takrorlash');
     c.append(btn('tool', "⏭ O'tkazib yuborish", () => { stopListen(); stopSpeaking(); i++; step(); }));
-    box.append(c); play(settings.rate);
-    prefetchVoice([items[i + 1] && items[i + 1].en]);
+    box.append(c); play(0.95);
+    prefetchVoice([items[i + 1] && items[i + 1].en], 0.95);
   };
   step();
 }
@@ -1631,7 +1666,7 @@ async function runListen(box, onDone, fresh){
   c.innerHTML = '';
   c.append(el('div', 'dstep', '🎧 Tinglash · avval matnsiz tinglang'), el('div', 'dtitle', s.title));
   const play = r => speakParts([{ text: s.en, rate: r }]);
-  const tools = el('div', 'drow'); tools.append(btn('btn primary', '▶ Tinglash', () => play(settings.rate)), btn('btn', '🐢 Sekin', () => play(0.75)), btn('btn', '⏹', stopSpeaking));
+  const tools = el('div', 'drow'); tools.append(btn('btn primary', '▶ Tinglash', () => play(0.95)), btn('btn', '🐢 Sekin', () => play(0.75)), btn('btn', '⏹', stopSpeaking));
   const txt = el('div', 'dstory'); txt.hidden = true; txt.append(el('p', null, s.en), el('p', 'tquz', s.uz));
   const show = btn('tool', "Matnni ko'rsatish", () => { txt.hidden = !txt.hidden; show.textContent = txt.hidden ? "Matnni ko'rsatish" : 'Matnni yashirish'; });
   c.append(tools, show, txt);
@@ -1647,7 +1682,7 @@ async function runListen(box, onDone, fresh){
   }
   const added = addWords(s.words, 'story'); if (added.length) c.append(el('div', 'note', `${added.length} ta yangi so'z daftaringizga qo'shildi.`));
   if (onDone) c.append(btn('btn', 'Davom etish →', onDone));
-  play(settings.rate);
+  play(0.95);
 }
 /* ---- audio lesson: a 2-3 minute dialogue or story made from the words you have studied ---- */
 let episodes = LS.get('episodes', []);
@@ -2164,7 +2199,7 @@ function runSpeakDay(box, d, onDone){
   let run = 0;
   const playAll = async () => { const my = ++run; for (let i = 0; i < items.length && run === my; i++){ mark(i); prefetchVoice([items[i + 1] && items[i + 1].en]); await speakParts([{ text: items[i].en, rate: 0.85, pause: 350 }, { text: items[i].uz, uz: true, force: true, pause: 350 }, { text: items[i].en, rate: 0.85 }]); if (run === my) await sleep(700); } mark(-1); };
   const ctl = el('div', 'drow epctl');
-  ctl.append(btn('btn', '▶ Hammasini tinglash', playAll), btn('btn', '⏹', () => { run++; stopSpeaking(); mark(-1); }), volBtn()); c.append(ctl);
+  ctl.append(btn('btn', '▶ Hammasini tinglash', playAll), btn('btn', '⏹', () => { run++; stopSpeaking(); mark(-1); }), rateBtn(), volBtn()); c.append(ctl);
   const list = el('div', 'eplines showuz');
   const rows = items.map((x, i) => { const r = el('div', 'epl n'); r.append(el('div', 'en', x.en), rdEl(x.en, 'rd rdex'), el('div', 'uz', x.uz)); r.onclick = () => { run++; mark(i); speakParts([{ text: x.en, rate: 0.85 }]); }; list.append(r); return r; });
   const mark = i => rows.forEach((r, k) => r.classList.toggle('cur', k === i));

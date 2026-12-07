@@ -209,6 +209,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .eplines.showuz .uz{display:block}.spbar{height:8px;border-radius:6px;background:var(--line);overflow:hidden;margin:6px 0 12px}.spbar i{display:block;height:100%;background:linear-gradient(90deg,var(--teal),#FFC94A)}.spgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.spd{display:flex;gap:8px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:9px 10px;color:inherit;font-size:13px}.spd span{font-size:18px}.spd b{font-weight:600}.spd.done{opacity:.65}.spd.done b::after{content:' ✓';color:var(--teal-deep)}.spd.cur{border:2px solid var(--teal-deep)}.dpick.hot{border:2px solid var(--teal-deep);background:linear-gradient(135deg,var(--surface),rgba(255,201,74,.18))}.rd{font-size:14px;color:var(--teal-deep);margin:2px 0 4px;font-style:italic}.rd.rdbig{font-size:17px}.rd.rdex{font-size:13px;opacity:.85}.rd.blur{filter:blur(6px)}.rdi{display:inline;color:var(--teal-deep);font-size:13px;font-style:italic}.rdl{display:none;font-size:13px;color:var(--teal-deep);font-style:italic}.eplines.showrd .rdl{display:block}.pronout{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.pronout .rd{flex-basis:100%}.kw{color:var(--teal-deep);text-decoration:underline dotted;cursor:help}
 .epqs{display:grid;gap:8px}.epq{display:grid;gap:4px;border-top:1px dashed var(--line);padding-top:8px}.epa{font-size:14px;color:var(--good)}
 .vtop{font-size:17px;line-height:1;position:relative}.vtop small{position:absolute;bottom:-2px;right:-2px;font-size:9px;font-weight:800;background:var(--surface);border-radius:6px;padding:0 3px;border:1px solid var(--line)}
+@media (max-width:400px){.top{gap:5px}.vtop{width:31px;height:31px;font-size:15px}.top .brand{font-size:19px}.top #goalText{display:none}}
 #volume{width:100%;accent-color:var(--teal-deep)}
 .fseg{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px}.segb{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:7px 6px;font-weight:700;font-size:12.5px;color:inherit;white-space:nowrap}
 .segb.on{background:var(--teal-deep);border-color:var(--teal-deep);color:#fff}
@@ -395,6 +396,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <span class="ring" id="goalRing" aria-hidden="true"></span>
       <span class="num" id="goalText">0/10</span>
     </button>
+    <button class="iconbtn vtop" id="qrateTop" aria-label="O'qish tezligi" title="O'qish tezligi">🐢</button>
     <button class="iconbtn vtop" id="qvolTop" aria-label="Ovoz balandligi" title="Ovoz balandligi">🔉</button>
     <button class="iconbtn" id="openSettings" aria-label="Sozlamalar">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
@@ -531,7 +533,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <input type="range" id="volume" min="5" max="100" step="5" value="60">
   </label>
   <label for="rate">Gapirish tezligi
-    <select id="rate"><option value="0.8">Sekin</option><option value="0.95" selected>O'rtacha</option><option value="1.1">Tez</option></select>
+    <select id="rate"><option value="0.7">Juda sekin</option><option value="0.8">Sekin</option><option value="0.85" selected>Biroz sekin (tavsiya)</option><option value="0.95">O'rtacha</option><option value="1.05">Tez</option><option value="1.2">Juda tez</option></select>
   </label>
   <label for="about">Men haqimda (hamroh suhbatni shunga moslaydi)
     <textarea id="about" rows="2" maxlength="200" placeholder="Masalan: Muhandisman. Ingliz tili ish va sayohat uchun kerak."></textarea>

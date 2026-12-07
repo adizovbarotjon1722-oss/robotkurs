@@ -97,7 +97,7 @@ async function speak(text, female, format, speed) {
   const sp = Math.min(1.3, Math.max(0.6, +speed || 1));
   if ((format === 'mp3' || format === 'opus') && !hasFfmpeg()) format = format === 'mp3' ? 'wav' : format;
   if (format === 'opus' && !hasFfmpeg()) throw new Error('ffmpeg missing');
-  const key = crypto.createHash('sha1').update(['v2', path.basename(m), sp.toFixed(2), format, text].join('|')).digest('hex') + '.' + (format === 'opus' ? 'ogg' : format);
+  const key = crypto.createHash('sha1').update(['v3', path.basename(m), sp.toFixed(2), format, text].join('|')).digest('hex') + '.' + (format === 'opus' ? 'ogg' : format);
   const short = text.length <= 220;
   const hit = short && cacheGet(key);
   if (hit) return { buf: hit, mime: MIME[format] };
@@ -107,7 +107,7 @@ async function speak(text, female, format, speed) {
       const pcm = await run(BIN, ['--model', m, '--output_raw', '--length_scale', (1 / sp).toFixed(2), '--sentence_silence', format === 'opus' ? '0.7' : '0.35', '--quiet'], text + '\n', 60000);
       if (pcm.length < 2000) throw new Error('no audio');
       /* a quarter second of silence first: phones and Bluetooth speakers wake up slowly and used to swallow the first word */
-      const w = wav(Buffer.concat([Buffer.alloc(Math.round(rate * 0.3) * 2), pcm]), rate);
+      const w = wav(Buffer.concat([Buffer.alloc(Math.round(rate * 0.45) * 2), pcm]), rate);
       if (format === 'wav') return w;
       const args = format === 'opus'
         ? ['-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg', 'pipe:1']
