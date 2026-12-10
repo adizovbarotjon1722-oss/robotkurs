@@ -121,12 +121,16 @@ function mergeState(cur, s, base) {
   if (cur.story && (!s.story || (cur.story.day || '') > (s.story.day || ''))) out.story = cur.story;
   if (cur.lesson && s.lesson) {
     if ((cur.lesson.day || '') > (s.lesson.day || '')) out.lesson = cur.lesson;
-    else if (cur.lesson.day === s.lesson.day) out.lesson = { day: s.lesson.day, done: [...new Set((s.lesson.done || []).concat(cur.lesson.done || []))], talk: Math.max(+s.lesson.talk || 0, +cur.lesson.talk || 0) };
+    else if (cur.lesson.day === s.lesson.day) out.lesson = { day: s.lesson.day, done: [...new Set((s.lesson.done || []).concat(cur.lesson.done || []))], talk: Math.max(+s.lesson.talk || 0, +cur.lesson.talk || 0), len: s.lesson.len || cur.lesson.len };
   }
   if (cur.speak && s.speak) {
     const maxOf = (a, b) => { const o = Object.assign({}, a || {}); Object.keys(b || {}).forEach((k) => { const x = o[k], y = b[k]; const tot = (v) => Object.values(v || {}).reduce((a, n) => a + (typeof n === 'number' ? n : 0), 0); o[k] = !x ? y : (tot(y) > tot(x) ? y : x); }); return o; };
     out.speak = Object.assign({}, s.speak, { done: [...new Set((s.speak.done || []).concat(cur.speak.done || []))].sort((a, b) => a - b),
       ph: maxOf(cur.speak.ph, s.speak.ph), act: maxOf(cur.speak.act, s.speak.act), wd: [...new Set((s.speak.wd || []).concat(cur.speak.wd || []))] });
+  }
+  if (cur.gram && s.gram) {
+    const done = Object.assign({}, cur.gram.done || {}); Object.keys(s.gram.done || {}).forEach((k) => { done[k] = Math.max(done[k] || 0, s.gram.done[k]); });
+    out.gram = Object.assign({}, (cur.gram.day || '') > (s.gram.day || '') ? cur.gram : s.gram, { done });
   }
   if (Array.isArray(cur.lessonDays) && Array.isArray(s.lessonDays)) out.lessonDays = [...new Set(cur.lessonDays.concat(s.lessonDays))].sort().slice(-400);
   if (Array.isArray(s.tests) || Array.isArray(cur.tests)) {
@@ -165,7 +169,7 @@ function cleanState(s) {
     const t = s.settings; out.settings = { level: S.prompts.LEVELS.includes(t.level) ? t.level : 'B1', goal: Math.min(60, Math.max(1, +t.goal || 10)), rate: Math.min(1.25, Math.max(0.7, +t.rate || 0.95)), readUz: t.readUz !== false, handsfree: t.handsfree !== false, ptt: t.ptt !== false, calm: t.calm !== false, corrections: t.corrections === 'main' ? 'main' : 'all', lang: t.lang === 'en' ? 'en' : 'both', about: str(t.about, 200).trim() || undefined, gender: ['female', 'male'].includes(t.gender) ? t.gender : 'auto',
       style: S.prompts.pick(S.prompts.STYLES, t.style) ? t.style : 'samimiy', topic: S.prompts.pick(S.prompts.TOPICS, t.topic) ? t.topic : 'free',
       coreN: Math.max(0, Math.min(30, t.coreN == null ? 10 : +t.coreN || 0)), coreDay: day(t.coreDay),
-      volume: Math.max(0.05, Math.min(1, t.volume == null ? 0.6 : +t.volume || 0.6)), vlevel: ['A1', 'A2', 'B1', 'B2'].includes(t.vlevel) ? t.vlevel : undefined };
+      volume: Math.max(0.05, Math.min(1, t.volume == null ? 0.6 : +t.volume || 0.6)), vlevel: ['A1', 'A2', 'B1', 'B2'].includes(t.vlevel) ? t.vlevel : undefined, lessonLen: [10, 20, 30].includes(+t.lessonLen) ? +t.lessonLen : undefined };
     const c = t.char || {};
     out.settings.char = { id: S.prompts.pick(S.prompts.CHARACTERS, c.id) ? c.id : 'nur', color: /^#[0-9a-fA-F]{6}$/.test(c.color || '') ? c.color : '',
       acc: ['none', 'doppi', 'glasses', 'bow', 'crown', 'phones'].includes(c.acc) ? c.acc : 'none',
@@ -181,8 +185,13 @@ function cleanState(s) {
       questions: (Array.isArray(x.questions) ? x.questions : []).slice(0, 3).filter((q) => q && q.q).map((q) => ({ q: str(q.q, 200), uz: str(q.uz, 200) })),
       words: (Array.isArray(x.words) ? x.words : []).slice(0, 3).filter((w) => w && w.w).map((w) => ({ w: str(w.w, 60), uz: str(w.uz, 120), ex: str(w.ex, 200) })) };
   }
-  if (s.lesson && typeof s.lesson === 'object' && day(s.lesson.day)) out.lesson = { day: s.lesson.day, done: (Array.isArray(s.lesson.done) ? s.lesson.done : []).filter((x) => /^[a-z]{2,12}$/.test(x)).slice(0, 10), talk: Math.max(0, Math.min(99, +s.lesson.talk || 0)) };
+  if (s.lesson && typeof s.lesson === 'object' && day(s.lesson.day)) out.lesson = { day: s.lesson.day, done: (Array.isArray(s.lesson.done) ? s.lesson.done : []).filter((x) => /^[a-z]{2,12}$/.test(x)).slice(0, 10), talk: Math.max(0, Math.min(99, +s.lesson.talk || 0)), len: [10, 20, 30].includes(+s.lesson.len) ? +s.lesson.len : undefined };
   if (Array.isArray(s.lessonDays)) out.lessonDays = s.lessonDays.filter((d) => day(d)).slice(-400);
+  if (s.gram && typeof s.gram === 'object') {
+    const done = {}; const g = s.gram.done && typeof s.gram.done === 'object' ? s.gram.done : {};
+    Object.keys(g).filter((k) => /^[a-z0-9]{2,12}$/.test(k)).slice(0, 80).forEach((k) => { done[k] = Math.max(0, Math.min(100, Math.round(+g[k] || 0))); });
+    out.gram = { done, day: day(s.gram.day) || '', cur: /^[a-z0-9]{2,12}$/.test(s.gram.cur || '') ? s.gram.cur : '' };
+  }
   if (s.speak && typeof s.speak === 'object') {
     const r = s.speak.role;
     out.speak = { done: [...new Set((Array.isArray(s.speak.done) ? s.speak.done : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 30))].sort((a, b) => a - b), started: !!s.speak.started,

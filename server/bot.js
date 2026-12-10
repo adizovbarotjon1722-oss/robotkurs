@@ -77,6 +77,7 @@ function weekReport(st) {
   t += `\n📝 Yangi xatolar: ${newM} ta, o'zlashtirilgan: ${learned} ta`;
   if (weak.length) t += `\n🎯 Shu hafta e'tibor bering: <b>${weak.map((x) => esc(x.label)).join(', ')}</b>`;
   t += phraseWeek(st, now);
+  if (GRAM.length) { const gd = (st.gram || {}).done || {}; const gp = GRAM.filter((x) => gd[x.id] >= 75).length; if (gp || Object.keys(gd).length) t += `\n📘 Grammatika: <b>${gp}/${GRAM.length}</b> mavzu o'zlashtirildi`; }
   t += '\n\n' + (active >= 5 ? "Zo'r hafta! Shu sur'atda davom eting 💪" : active >= 2 ? "Yaxshi boshlanish. Keyingi hafta har kuni 10 daqiqadan gaplashib ko'ramiz?" : "Bu hafta kam gaplashdik. Ertaga atigi 5 daqiqadan boshlaymiz, kelishdikmi?");
   return t;
 }
@@ -183,6 +184,23 @@ async function cmdSpeak(msg, user) {
   const ph = SPEAK.days[d].list.map((x) => x.split('|')[0].replace('{name}', spName(user)));
   S.tts(user, ph.join('\n'), false, 'happy', 0.85, 'opus', 'shimmer')
     .then((ogg) => sendVoiceFile(msg.chat.id, ogg, 'ibora.ogg', "🎧 Bugungi 10 ibora: tinglang va har biridan keyin ovoz chiqarib takrorlang"))
+    .catch(() => {});
+}
+/* /grammatika: today's grammar topic (same choice as the app: not passed yet, from the learner's level) */
+const GRAM = (() => { try { return require('../web/grammar.js'); } catch (e) { console.error('grammar.js not loaded:', e.message); return []; } })();
+function gramTopic(st) {
+  const g = (st && st.gram) || {}, done = g.done || {};
+  if (g.day === S.today()) { const t = GRAM.find((x) => x.id === g.cur); if (t) return t; }
+  const lv = { A2: 0, B1: 1, B2: 2, C1: 3 }[(st.settings || {}).level] || 0, L = ['A1', 'A2', 'B1', 'B2'];
+  return GRAM.find((x) => (done[x.id] || 0) < 75 && L.indexOf(x.lv) >= lv) || GRAM.find((x) => (done[x.id] || 0) < 75) || GRAM[0];
+}
+async function cmdGrammar(msg, user) {
+  const st = db.getState(user.id), t = gramTopic(st); if (!t) return;
+  const passed = GRAM.filter((x) => ((st.gram || {}).done || {})[x.id] >= 75).length;
+  const ex = t.ex.map((x) => { const [en, uz] = x.split('|'); return `• <b>${esc(en)}</b>\n   <i>${esc(uz)}</i>`; }).join('\n');
+  await say(msg.chat.id, `📘 <b>Grammatika · ${esc(t.lv)}</b> (${passed}/${GRAM.length} o'zlashtirildi)\n\n<b>${esc(t.t)}</b> — ${esc(t.uz)}\n\n${esc(t.rule)}\n\n📐 <code>${esc(t.f)}</code>\n\n${ex}\n\n8 ta mashq va og'zaki tarjima ilovada:`, { reply_markup: { inline_keyboard: [[appBtn2('📘 Mashqni boshlash', 'gram')]] } });
+  S.tts(user, t.ex.map((x) => x.split('|')[0]).join('\n'), false, 'happy', 0.85, 'opus', 'shimmer')
+    .then((ogg) => sendVoiceFile(msg.chat.id, ogg, 'grammar.ogg', '🎧 Misollar: tinglang va takrorlang'))
     .catch(() => {});
 }
 async function onCallback(cq) {
@@ -509,12 +527,13 @@ async function handleUpdate(u) {
     if (c === 'stats') return cmdStats(msg, user);
     if (c === 'words') return cmdWords(msg, user);
     if (c === 'ibora' || c === 'iboralar' || c === 'phrases' || c === 'speak') return cmdSpeak(msg, user);
+    if (c === 'grammatika' || c === 'grammar' || c === 'gram') return cmdGrammar(msg, user);
     if (c === 'review' || c === 'takror' || c === 'quiz') return cmdReview(msg, user);
     if (c === 'tarjima' || c === 'translate') return sendTranslate(msg.chat.id, user);
     if (c === 'tinglash' || c === 'listen' || c === 'story') return cmdStory(msg, user);
     if (c === 'ertak' || c === 'qoshiq' || c === 'songs' || c === 'tales' || c === 'song' || c === 'tale') return say(msg.chat.id, "🎵 <b>Ertak va qo'shiqlar</b>\nDarajangizga mos (A1–B2) sho'x ertaklar, kuy bilan kuylanadigan qo'shiqlar, mashhur qo'shiqlar ro'yxati va o'rgangan so'zlaringizdan AI yozgan yangi ertak va qo'shiqlar.", { reply_markup: { inline_keyboard: [[appBtn2("🎵 Ertak va qo'shiqlarni ochish", 'fun')]] } });
     if (c === 'audio' || c === 'dialog' || c === 'podcast') return say(msg.chat.id, "🎙 <b>Audio dars</b> · 2-3 daqiqa\nSiz o'rgangan so'zlardan dialog yoki hikoya tuziladi: ikki xil ovoz, gapma-gap tarjima va takrorlab tinglash rejimi.", { reply_markup: { inline_keyboard: [[appBtn2('🎙 Audio darsni ochish', 'audio')]] } });
-    if (c === 'dars' || c === 'lesson') return say(msg.chat.id, "📅 <b>Bugungi dars</b> · 10 daqiqa: so'zlar, soya mashqi, tez tarjima, suhbat va xatolaringiz. Hammasi bitta tugmada:", { reply_markup: { inline_keyboard: [[appBtn2('📅 Darsni boshlash', 'drill')]] } });
+    if (c === 'dars' || c === 'lesson') return say(msg.chat.id, "📅 <b>Bugungi dars</b> · 10, 20 yoki 30 daqiqa: iboralar, grammatika, so'zlar, tez tarjima, tinglash, suhbat va xatolaringiz. Hammasi bitta tugmada:", { reply_markup: { inline_keyboard: [[appBtn2('📅 Darsni boshlash', 'drill')]] } });
     if (c === 'premium') return cmdPremium(msg, user);
     if (c === 'remind') return cmdRemind(msg, user);
     if (c === 'name') return cmdName(msg, user, m[2]);
@@ -663,7 +682,7 @@ async function setup({ publicUrl, secret, polling }) {
   appUrl = publicUrl;
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Boshlash' }, { command: 'stats', description: 'Natijalarim' },
-    { command: 'ibora', description: "🚀 Tez gapirish: bugungi 10 ibora" }, { command: 'dars', description: 'Bugungi dars (10 daqiqa)' }, { command: 'audio', description: "Audio dars: o'rgangan so'zlarimdan dialog" }, { command: 'ertak', description: "Ertak va qo'shiqlar" }, { command: 'review', description: "So'z yodlash (tugmali test)" }, { command: 'tarjima', description: 'Tez tarjima mashqi' }, { command: 'tinglash', description: 'Tinglash: hikoya va savollar' }, { command: 'words', description: "Takrorlash uchun so'zlar" }, { command: 'premium', description: 'Premium (Stars)' },
+    { command: 'ibora', description: "🚀 Tez gapirish: bugungi 10 ibora" }, { command: 'dars', description: 'Bugungi dars (10/20/30 daqiqa)' }, { command: 'grammatika', description: '📘 Bugungi grammatika mavzusi' }, { command: 'audio', description: "Audio dars: o'rgangan so'zlarimdan dialog" }, { command: 'ertak', description: "Ertak va qo'shiqlar" }, { command: 'review', description: "So'z yodlash (tugmali test)" }, { command: 'tarjima', description: 'Tez tarjima mashqi' }, { command: 'tinglash', description: 'Tinglash: hikoya va savollar' }, { command: 'words', description: "Takrorlash uchun so'zlar" }, { command: 'premium', description: 'Premium (Stars)' },
     { command: 'remind', description: 'Eslatma soatlari' }, { command: 'name', description: 'Hamrohga ism berish' }, { command: 'settings', description: 'Javob tili va ovoz (ayol/erkak)' }, { command: 'report', description: 'Haftalik hisobot' }, { command: 'about', description: "O'zim haqimda (suhbat shunga moslashadi)" }, { command: 'help', description: 'Yordam' }] });
   if (appUrl) await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Gaplashish', web_app: { url: appUrl + '/' } } });
   setInterval(() => reminderTick().catch((e) => console.error('remind', e.message)), 5 * 60000).unref();

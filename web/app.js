@@ -11,16 +11,17 @@ const SERVER = !!TG;
 const inViewer = !TG && !!(window.claude && window.claude.use);
 
 /* ================= storage (+ server sync inside Telegram) ================= */
-const SYNC_KEYS = ['words','days','settings','lastDay','chat','mistakes','flu','tests','story','lesson','lessonDays','speak'];
+const SYNC_KEYS = ['words','days','settings','lastDay','chat','mistakes','flu','tests','story','lesson','lessonDays','speak','gram'];
 let syncT = null, syncBase = 0, synced = false;
 const LS = {
   get(k, d){ try { const v = localStorage.getItem('qumri_'+k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } },
-  set(k, v){ try { localStorage.setItem('qumri_'+k, JSON.stringify(v)); } catch(e){} if (SERVER && SYNC_KEYS.includes(k)){ clearTimeout(syncT); syncT = setTimeout(pushState, 2500); } }
+  set(k, v){ try { localStorage.setItem('qumri_'+k, JSON.stringify(v)); } catch(e){} if (SERVER && SYNC_KEYS.includes(k)){ markDirty(k); clearTimeout(syncT); syncT = setTimeout(pushState, 2500); } }
 };
 async function api(path, body, raw, ms){
   const headers = { 'X-Init-Data': TG.initData };
   if (raw) headers['content-type'] = raw; else if (body !== undefined) headers['content-type'] = 'application/json';
   const o = { method: body === undefined ? 'GET' : 'POST', headers, body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined };
+  if (path === '/api/state' && o.body && o.body.length < 60000) o.keepalive = true; /* still sent when the app is being closed */
   if (ms && window.AbortController){ const ac = new AbortController(); setTimeout(() => ac.abort(), ms); o.signal = ac.signal; }
   let r; try { r = await fetch(path, o); } catch(e){ const err = new Error('net'); err.code = o.signal && o.signal.aborted ? 'slow' : 'net'; throw err; }
   if (!r.ok){ let j = {}; try { j = await r.json(); } catch(e){} const err = new Error(j.error || 'http'); err.data = j; err.code = j.error || (r.status === 429 ? 'rate_limited' : r.status === 401 ? 'auth' : 'http'); throw err; }
@@ -71,7 +72,22 @@ function rdEl(t, cls){
   if (pronAsk.size > before || [...String(t).matchAll(/[A-Za-z][A-Za-z'’]*/g)].some(m => pronAsk.has(pClean(m[0])))){ pronWait.push(fill); if (!pronT) pronT = setTimeout(pronFetch, 250); }
   return e;
 }
-function pushState(){ syncT = null; if (!synced) return; const d = { _base: syncBase }; SYNC_KEYS.forEach(k => d[k] = LS.get(k, null)); api('/api/state', d).then(() => { pushTries = 0; }, () => { /* server restarting or no internet: try again a bit later */ if (++pushTries <= 5 && !syncT) syncT = setTimeout(pushState, 10000 * pushTries); }); }
+/* only what changed is sent; the list of unsent changes survives closing the app, so progress
+   made just before closing (on a slow phone network) is sent the next time the app opens */
+let dirtyV = 0;
+const dirtyKeys = () => { try { return JSON.parse(localStorage.getItem('qumri__dirty') || '[]').filter(k => SYNC_KEYS.includes(k)); } catch(e){ return []; } };
+function markDirty(k){ dirtyV++; const d = dirtyKeys(); if (!d.includes(k)){ d.push(k); try { localStorage.setItem('qumri__dirty', JSON.stringify(d)); } catch(e){} } }
+function statePayload(keys, base){ const d = { _base: base }; keys.forEach(k => d[k] = LS.get(k, null)); return d; }
+function pushState(){
+  syncT = null; if (!synced) return; const keys = dirtyKeys(); if (!keys.length) return;
+  const v = dirtyV;
+  api('/api/state', statePayload(keys, syncBase)).then(() => { pushTries = 0; if (v === dirtyV) try { localStorage.removeItem('qumri__dirty'); } catch(e){} }, () => { /* server restarting or no internet: try again a bit later */ if (++pushTries <= 5 && !syncT) syncT = setTimeout(pushState, 10000 * pushTries); });
+}
+/* left over from the last visit: send it before the server's copy is loaded */
+async function pushLeftover(){
+  const keys = dirtyKeys(), base = +localStorage.getItem('qumri__base') || 0; if (!keys.length || !base) return;
+  try { await api('/api/state', statePayload(keys, base), undefined, 20000); localStorage.removeItem('qumri__dirty'); } catch(e){}
+}
 let pushTries = 0;
 
 const settings = Object.assign({ level:'B1', goal:10, rate:0.85, voice:'', key:'', oakey:'', readUz:true, handsfree:true, style:'samimiy', topic:'free', corrections:'all', calm:true, lang:'both', gender:'auto', ptt:true }, LS.get('settings', {}));
@@ -1151,11 +1167,11 @@ function renderVoice(box){
   if (micBlocked) p.append(el('p','note',"Gapirib yodlash uchun mikrofon kerak: Telegram versiyasida yoki faylni Chrome'da oching. Tinglab yodlash hamma joyda ishlaydi."));
   box.append(p);
   const ui = { card, step, big, uz, ex, show(w, hideEn, label){ step.textContent = label; big.textContent = w.w; rdw.replaceChildren(rdEl(w.w)); rdw.classList.toggle('hide', !!hideEn); uz.textContent = w.uz; ex.textContent = w.ex || ''; big.classList.toggle('hide', !!hideEn); ex.classList.toggle('hide', !!hideEn); } };
-  bl.onclick = () => { btns.hidden = true; stopB.hidden = false; runListen(list, ui); };
+  bl.onclick = () => { btns.hidden = true; stopB.hidden = false; runWordListen(list, ui); };
   bs.onclick = () => { btns.hidden = true; stopB.hidden = false; runSpeak(list, ui); };
 }
 const listenOnce = () => new Promise(res => { if (!startListen({ silent:true, onDone: t => res(t), onEmpty: () => res('') })) res(''); });
-async function runListen(list, ui){
+async function runWordListen(list, ui){
   stopDrill(); const me = drill = {}; ui.card.classList.add('playing'); setEmo('happy');
   for (let round = 0; round < 2 && !me.stop; round++){
     for (let i = 0; i < list.length && !me.stop; i++){
@@ -1418,9 +1434,10 @@ async function initTelegram(){
   document.querySelectorAll('.nav button').forEach(b => b.addEventListener('click', sync));
   back.onClick(() => { const open = SHEETS.find(id => $(id).classList.contains('open')); if (open) $(open).classList.remove('open'); else setRoom('talk'); sync(); });
   try {
-    const r = await api('/api/me'); const j = await r.json(); quota = j.quota; renderQuota(); renderRemind(j.remind || []); serverVoice = j.voice !== false; syncBase = +j.now || Date.now(); synced = true; if (j.admin) initAdmin();
+    await pushLeftover();
+    const r = await api('/api/me'); const j = await r.json(); quota = j.quota; renderQuota(); renderRemind(j.remind || []); serverVoice = j.voice !== false; syncBase = +j.now || Date.now(); synced = true; try { localStorage.setItem('qumri__base', String(syncBase)); } catch(e){} if (j.admin) initAdmin();
     const s = j.state || {};
-    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); paintTalkMode(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
+    if (s.flu) flu = s.flu; if (Array.isArray(s.tests)) tests = s.tests; if (s.story) story = s.story; if (s.lesson) lesson = s.lesson; if (s.speak) spState = spNorm(s.speak); if (s.gram) gram = gramNorm(s.gram); if (s.mistakes) mistakes = s.mistakes; if (s.words){ words = s.words; capDue(); } if (s.days) days = s.days; if (s.chat) chat = s.chat; if (s.settings){ Object.assign(settings, s.settings); applyCalm(); paintTalkMode(); $('corrections').value = settings.corrections; $('ansLang').value = settings.lang || 'both'; $('about').value = settings.about || ''; $('gender').value = settings.gender || 'auto'; $('calm').checked = settings.calm === false; settings.char = Object.assign({ id:'nur', color:'', acc:'none', name:'' }, settings.char || {}); if (!P.pick(P.STYLES, settings.style)) settings.style = 'samimiy'; if (!P.pick(P.TOPICS, settings.topic)) settings.topic = 'free'; topic = settings.topic; paintChar(); CH.paint($('avatarSvg'), settings.char, true); }
     SYNC_KEYS.forEach(k => { if (s[k] != null) try { localStorage.setItem('qumri_'+k, JSON.stringify(s[k])); } catch(e){} });
     $('level').value = settings.level; $('goal').value = String(settings.goal); migrateRate(true); renderRate();
     renderGoal(); renderBadge(); renderTopics(); startTalk(false); setTimeout(testNudge, 1200);
@@ -1428,6 +1445,7 @@ async function initTelegram(){
     if (start === 'words' || start === 'drill' || start === 'fun'){ setRoom(start); sync(); }
     if (start === 'audio'){ setRoom('drill'); renderEpisodes($('drill')); sync(); }
     if (start === 'speak'){ setRoom('drill'); renderSpeak($('drill')); sync(); }
+    if (start === 'gram'){ setRoom('drill'); renderGrammar($('drill')); sync(); }
   } catch(e){ status('', errText(e)); }
   window.addEventListener('pagehide', () => { if (syncT){ clearTimeout(syncT); pushState(); } });
   document.addEventListener('visibilitychange', () => { if (document.hidden && syncT){ clearTimeout(syncT); pushState(); } });
@@ -2230,31 +2248,146 @@ function speakRolePlay(box, d, onDone){
   row.append(btn('btn primary', "🗣 Suhbatni boshlash", start), btn('tool', "Keyinroq", () => { speakFinish(d); onDone ? onDone() : renderSpeak(box); }));
   c.append(row); box.append(c);
 }
-/* ---- the daily 10-minute lesson ---- */
-const LESSON = [
-  { id:'phrases', ic:'🚀', t:'Iboralar', d:'5 daq' },
-  { id:'words', ic:'📚', t:"So'zlar", d:'2 daq' },
-  { id:'translate', ic:'⚡', t:'Tez tarjima', d:'2 daq' },
-  { id:'talk', ic:'🗣', t:'Suhbat (3 ta javob)', d:'3 daq' },
-  { id:'mistakes', ic:'🔁', t:'Xatolarim', d:'1 daq' }
-];
+/* ---- grammar course: 42 topics A1-B2, Uzbek rule, 8 gap exercises, 2 spoken translations ---- */
+const GR = window.QumriGrammar || [];
+const GR_LV = ['A1', 'A2', 'B1', 'B2'];
+/* chat mistakes (by kind) point to the topics that fix them */
+const GR_WEAK = { tense:['pres','past','perfpast','perf','cont','since','pastcont','plans','will','going'], article:['art'], preposition:['time','place'], verb_form:['ing','do','did','can','must','usedto'], word_order:['indirect','freq'], plural:['many'], pronoun:['pron','poss','relative'], question:['do','did','indirect'] };
+const gramNorm = g => { g = g && typeof g === 'object' ? g : {}; return { done: g.done && typeof g.done === 'object' && !Array.isArray(g.done) ? g.done : {}, day: typeof g.day === 'string' ? g.day : '', cur: typeof g.cur === 'string' ? g.cur : '' }; };
+let gram = gramNorm(LS.get('gram', null));
+const gramSave = () => LS.set('gram', gram);
+const grPassed = t => (gram.done[t.id] || 0) >= 75;
+const grById = id => GR.find(t => t.id === id);
+/* today's topic: one a day; a topic not passed comes back the next day */
+function gramToday(){
+  if (gram.day === today() && grById(gram.cur)) return grById(gram.cur);
+  const weak = P.weakOf(mistakes).map(x => x.cat);
+  let t = null;
+  for (const c of weak){ t = (GR_WEAK[c] || []).map(grById).find(x => x && !grPassed(x)); if (t) break; }
+  if (!t){ const lv = { A2:0, B1:1, B2:2, C1:3 }[settings.level] || 0; t = GR.find(x => !grPassed(x) && GR_LV.indexOf(x.lv) >= lv) || GR.find(x => !grPassed(x)); }
+  if (!t) t = GR.slice().sort((a, b) => (gram.done[a.id] || 0) - (gram.done[b.id] || 0))[0];
+  if (t){ gram.cur = t.id; gram.day = today(); gramSave(); }
+  return t;
+}
+const grFill = (q, w) => q[0].replace('___', w);
+function runGrammar(box, t, onDone, short){
+  if (!t) return onDone ? onDone() : renderDrill();
+  stopSpeaking(); box.innerHTML = '';
+  const c = el('div', 'dcard gram');
+  c.append(el('div', 'dstep', `📘 Grammatika · ${t.lv} · ${GR.indexOf(t) + 1}/${GR.length}`), el('div', 'dtitle', t.t), el('div', 'gsub', t.uz), el('p', 'grule', t.rule), el('div', 'gform', t.f));
+  const ul = el('div', 'gex');
+  t.ex.forEach(x => { const [en, uz] = x.split('|'); const r = btn('gexl', '', () => speakParts([{ text: en, rate: 0.85 }])); r.append(el('b', null, '🔊 ' + en), el('span', null, uz)); ul.append(r); });
+  c.append(ul);
+  const row = el('div', 'drow');
+  row.append(btn('btn', '▶ Misollarni tinglash', () => speakParts(t.ex.flatMap(x => { const [en, uz] = x.split('|'); return [{ text: en, rate: 0.85, pause: 300 }, { text: uz, uz: true, opt: true, pause: 500 }]; }))),
+    btn('btn primary', 'Mashqqa o\'tish →', () => grammarQuiz(box, t, onDone, short)));
+  c.append(row);
+  if (!onDone) c.append(btn('tool', '← Mavzular ro\'yxati', () => renderGrammar(box)));
+  box.append(c);
+  speakParts([{ text: t.ex[0].split('|')[0], rate: 0.85 }]);
+}
+function grammarQuiz(box, t, onDone, short){
+  const all = shuffle(t.q.slice()), qs = short ? all.slice(0, 5) : all;
+  const queue = qs.map(q => ({ q, again: false })); let i = 0, first = 0; const wrong = [];
+  const step = () => {
+    if (i >= queue.length) return finish();
+    const it = queue[i], q = it.q; box.innerHTML = '';
+    const c = el('div', 'dcard gram');
+    c.append(el('div', 'dstep', `📘 ${t.t} · ${Math.min(i + 1, qs.length)}/${qs.length}${it.again ? ' · qayta' : ''}`));
+    const sent = el('div', 'gq'); sent.textContent = q[0]; c.append(sent);
+    const opts = el('div', 'gopts'); let done = false;
+    shuffle([q[1]].concat(q[2].split('|'))).forEach(o => {
+      const b = btn('btn gopt', o, () => {
+        if (done) return; done = true; const ok = o === q[1];
+        b.classList.add(ok ? 'good' : 'bad'); if (!ok) opts.querySelectorAll('.gopt').forEach(x => { if (x.textContent === q[1]) x.classList.add('good'); });
+        sent.textContent = grFill(q, q[1]);
+        if (ok){ if (!it.again) first++; emote('happy'); } else { setEmo('gentle'); if (!it.again){ queue.push({ q, again: true }); wrong.push(q); } }
+        c.append(el('div', ok ? 'dres good' : 'dres bad', (ok ? "✅ To'g'ri! " : '❌ ') + q[3]));
+        speakParts([{ text: grFill(q, q[1]), rate: 0.85 }]);
+        const r = el('div', 'drow'); r.append(btn('btn', '🔊', () => speakParts([{ text: grFill(q, q[1]), rate: 0.85 }])), btn('btn primary', 'Keyingisi →', () => { i++; step(); })); c.append(r);
+        activity();
+      });
+      opts.append(b);
+    });
+    c.append(opts); box.append(c);
+  };
+  const finish = () => {
+    const score = Math.round(first / qs.length * 100);
+    gram.done[t.id] = Math.max(gram.done[t.id] || 0, score); gramSave();
+    /* wrong answers go to the mistakes notebook, so they come back in reviews and drive the next topics */
+    if (wrong.length){
+      const cat = Object.keys(GR_WEAK).find(k => GR_WEAK[k].includes(t.id));
+      saveMistakes(wrong.slice(0, 3).map(q => ({ cat, said: grFill(q, q[2].split('|')[0]), better: grFill(q, q[1]), en: t.t, uz: q[3] })));
+    }
+    const sayIt = () => runTranslate(box, 2, () => result(score), t.say.map(x => { const [uz, en] = x.split('|'); return { uz, en }; }));
+    if (short) return result(score);
+    box.innerHTML = ''; const c = el('div', 'dcard gram');
+    c.append(el('div', 'dbig', first + '/' + qs.length), el('div', null, "Endi qoidani og'zaki ishlating: o'zbekcha gapni inglizcha ayting."), btn('btn primary', "🗣 Og'zaki mashq →", sayIt));
+    box.append(c);
+  };
+  const result = score => {
+    box.innerHTML = ''; const c = el('div', 'dcard done');
+    c.append(el('div', 'dbig', score + '%'), el('div', null, score >= 75 ? `✅ «${t.t}» o'zlashtirildi!` : `«${t.t}»: ertaga yana takrorlaymiz 💪 (75% dan o'tish kerak)`));
+    const row = el('div', 'drow');
+    if (onDone) row.append(btn('btn primary', 'Davom etish →', onDone));
+    else row.append(btn('btn primary', 'Yana', () => runGrammar(box, t)), btn('btn', 'Mavzular', () => renderGrammar(box)));
+    c.append(row); box.append(c); if (score >= 75) feathers(c, 10);
+  };
+  step();
+}
+function renderGrammar(box){
+  stopSpeaking(); box.innerHTML = '';
+  const passed = GR.filter(grPassed).length, td = gramToday();
+  const c = el('div', 'dcard lesson');
+  c.append(el('div', 'dtitle', `📘 Grammatika kursi · ${passed}/${GR.length}`), el('p', null, "Har mavzu: o'zbekcha qoida, misollar, 8 ta mashq va og'zaki tarjima. 75% dan o'tsangiz mavzu o'zlashtirilgan hisoblanadi. Kunlik dars har kuni bitta mavzuni beradi; suhbatdagi xatolaringizga mos mavzu birinchi keladi."));
+  if (td) c.append(btn('btn primary big', `Bugungi mavzu: ${td.t}`, () => runGrammar(box, td)));
+  c.append(btn('tool', '← Orqaga', renderDrill));
+  box.append(c);
+  GR_LV.forEach(lv => {
+    const list = GR.filter(t => t.lv === lv); if (!list.length) return;
+    box.append(el('div', 'rh', `${lv} · ${list.filter(grPassed).length}/${list.length}`));
+    list.forEach(t => { const sc = gram.done[t.id]; const b = btn('dpick gpick' + (grPassed(t) ? ' on' : ''), '', () => runGrammar(box, t)); b.append(el('span', 'dic', grPassed(t) ? '✅' : sc != null ? '🔁' : '📘'), el('b', null, t.t), el('small', null, t.uz + (sc != null ? ` · ${sc}%` : ''))); box.append(b); });
+  });
+}
+
+/* ---- the daily lesson: 10, 20 or 30 minutes ---- */
+const LESSON_STEPS = {
+  phrases:   { ic:'🚀', t:'Iboralar' },
+  grammar:   { ic:'📘', t:'Grammatika' },
+  words:     { ic:'📚', t:"So'zlar" },
+  translate: { ic:'⚡', t:'Tez tarjima' },
+  shadow:    { ic:'🦜', t:'Soya mashqi' },
+  listen:    { ic:'🎧', t:'Tinglash' },
+  talk:      { ic:'🗣', t:'Suhbat' },
+  mistakes:  { ic:'🔁', t:'Xatolarim' }
+};
+/* how much of each step for each length */
+const LESSON_PLAN = {
+  10: { steps:['phrases','grammar','words','talk','mistakes'], words:6, tr:0, talk:3, gshort:true },
+  20: { steps:['phrases','grammar','words','translate','listen','talk','mistakes'], words:10, tr:5, talk:5 },
+  30: { steps:['phrases','grammar','words','translate','shadow','listen','talk','mistakes'], words:15, tr:8, talk:8, shadow:6 }
+};
+const lessonLen = () => [10, 20, 30].includes(+settings.lessonLen) ? +settings.lessonLen : 20;
 let lesson = LS.get('lesson', null);
-function lessonNow(){ if (!lesson || lesson.day !== today()) lesson = { day:today(), done:[], talk:0 }; return lesson; }
+function lessonNow(){ if (!lesson || lesson.day !== today()) lesson = { day:today(), done:[], talk:0, len:lessonLen() }; if (!LESSON_PLAN[lesson.len]) lesson.len = lessonLen(); return lesson; }
+const lessonPlan = l => LESSON_PLAN[(l || lessonNow()).len] || LESSON_PLAN[20];
+const lessonSteps = l => lessonPlan(l).steps.map(id => Object.assign({ id }, LESSON_STEPS[id]));
 function lessonMark(id){ const l = lessonNow(); if (!l.done.includes(id)){ l.done.push(id); LS.set('lesson', l); lessonStreakTick(); } }
-function lessonFull(l){ return LESSON.every(s => l.done.includes(s.id)); }
+function lessonFull(l){ return lessonSteps(l).every(s => l.done.includes(s.id)); }
 function lessonStreakTick(){
   const l = lessonNow(); if (!lessonFull(l)) return;
   const hist = LS.get('lessonDays', []); if (!hist.includes(l.day)){ hist.push(l.day); LS.set('lessonDays', hist.slice(-400)); }
 }
 function lessonStreak(){ const h = new Set(LS.get('lessonDays', [])); let n = 0, d = 0; if (!h.has(addDays(0))) d = -1; while (h.has(addDays(d))){ n++; d--; } return n; }
-/* counted from the talk room: 3 replies in a day = the talk step */
-function lessonTalkTick(){ const l = lessonNow(); l.talk = (l.talk || 0) + 1; LS.set('lesson', l); if (l.talk >= 3 && !l.done.includes('talk')){ lessonMark('talk'); addMsg('q', "✅ Bugungi darsning suhbat qismi bajarildi! «Mashq» bo'limida davom eting.").classList.add('sys'); } }
+/* counted from the talk room: N replies in a day = the talk step */
+function lessonTalkTick(){ const l = lessonNow(), need = lessonPlan(l).talk; l.talk = (l.talk || 0) + 1; LS.set('lesson', l); if (l.talk >= need && !l.done.includes('talk')){ lessonMark('talk'); addMsg('q', "✅ Bugungi darsning suhbat qismi bajarildi! «Mashq» bo'limida davom eting.").classList.add('sys'); } }
 function runLesson(box){
-  const l = lessonNow(), next = LESSON.find(s => !l.done.includes(s.id));
+  const l = lessonNow(), plan = lessonPlan(l), next = lessonSteps(l).find(s => !l.done.includes(s.id));
   const go = () => runLesson(box);
   if (!next){ renderDrill(); return; }
   const fin = () => { lessonMark(next.id); go(); };
-  if (next.id === 'words'){ if (!due().length){ lessonMark('words'); return go(); } return runWordCheck(box, 6, fin); }
+  if (next.id === 'words'){ if (!due().length){ lessonMark('words'); return go(); } return runWordCheck(box, plan.words, fin); }
+  if (next.id === 'grammar') return runGrammar(box, gramToday(), fin, plan.gshort);
   if (next.id === 'phrases'){
     const d = speakCur();
     /* first a short review of earlier phrases (once a day), then the new day */
@@ -2264,16 +2397,17 @@ function runLesson(box){
     const pool = shuffle(spState.done.flatMap(spkItems)).slice(0, 6); /* all 30 days done: repeat a mix */
     return runShadow(box, pool, fin);
   }
-  if (next.id === 'shadow') return runShadow(box, shadowItems(3), fin);
-  if (next.id === 'translate') return runTranslate(box, 3, fin);
+  if (next.id === 'shadow') return runShadow(box, shadowItems(plan.shadow || 3), fin);
+  if (next.id === 'translate') return runTranslate(box, plan.tr || 3, fin);
+  if (next.id === 'listen') return runListen(box, fin);
   if (next.id === 'talk'){
     box.innerHTML = ''; const c = el('div', 'dcard');
-    const tw = targetWords(3).map(w => w.w);
-    c.append(el('div', 'dstep', '🗣 Suhbat · 3 ta javob bering'), el('p', null, "Hamroh bilan 3 marta gaplashing." + (tw.length ? ' Shu so\'zlarni ishlatishga harakat qiling: ' + tw.join(', ') + '.' : '')));
+    const tw = targetWords(3).map(w => w.w), left = Math.max(1, plan.talk - (l.talk || 0));
+    c.append(el('div', 'dstep', `🗣 Suhbat · ${left} ta javob bering`), el('p', null, `Hamroh bilan ${left} marta gaplashing.` + (tw.length ? ' Shu so\'zlarni ishlatishga harakat qiling: ' + tw.join(', ') + '.' : '')));
     const row = el('div', 'drow'); row.append(btn('btn primary', 'Suhbatga o\'tish', () => setRoom('talk')), btn('tool', "O'tkazib yuborish", fin)); c.append(row); box.append(c); return;
   }
   if (next.id === 'mistakes'){
-    const ms = mistakes.filter(m => (m.ok || 0) < 2 && m.better && m.better.split(' ').length >= 2).slice(-2).map(m => ({ en:m.better, uz:(m.said ? '❌ ' + m.said + ' · ' : '') + (m.uz || ''), m }));
+    const ms = mistakes.filter(m => (m.ok || 0) < 2 && m.better && m.better.split(' ').length >= 2).slice(-(plan.talk >= 5 ? 4 : 2)).map(m => ({ en:m.better, uz:(m.said ? '❌ ' + m.said + ' · ' : '') + (m.uz || ''), m }));
     if (!ms.length){ lessonMark('mistakes'); return go(); }
     return runShadow(box, ms, () => { ms.forEach(x => { x.m.ok = (x.m.ok || 0) + 1; }); LS.set('mistakes', mistakes); fin(); });
   }
@@ -2282,17 +2416,24 @@ function renderDrill(){
   if (room !== 'drill') return;
   const box = $('drill'); box.innerHTML = ''; stopSpeaking();
   const l = lessonNow(), full = lessonFull(l), st = lessonStreak();
-  $('dSub').textContent = st ? `🔥 ${st} kun ketma-ket dars` : "Har kuni 10 daqiqa: eng tez yo'l";
+  $('dSub').textContent = st ? `🔥 ${st} kun ketma-ket dars` : `Har kuni ${lessonLen()} daqiqa: eng tez yo'l`;
   const c = el('div', 'dcard lesson');
-  c.append(el('div', 'dtitle', '📅 Bugungi dars · 10 daqiqa'));
-  const steps = el('div', 'lsteps');
-  LESSON.forEach(s => { const x = el('div', 'lstep' + (l.done.includes(s.id) ? ' on' : '')); x.append(el('span', null, l.done.includes(s.id) ? '✓' : s.ic), el('small', null, s.t)); steps.append(x); });
+  c.append(el('div', 'dtitle', `📅 Bugungi dars · ${l.len} daqiqa`));
+  /* length: chosen before the lesson starts (changing it later starts today's plan anew, done steps stay done) */
+  const lens = el('div', 'llen');
+  [10, 20, 30].forEach(n => { const b = btn('chip' + (l.len === n ? ' on' : ''), n + ' daq', () => { settings.lessonLen = n; saveSettings(); l.len = n; LS.set('lesson', l); lessonStreakTick(); renderDrill(); }); lens.append(b); });
+  c.append(lens);
+  const steps = el('div', 'lsteps'); steps.style.gridTemplateColumns = `repeat(${lessonSteps(l).length},1fr)`;
+  lessonSteps(l).forEach(s => { const x = el('div', 'lstep' + (l.done.includes(s.id) ? ' on' : '')); x.append(el('span', null, l.done.includes(s.id) ? '✓' : s.ic), el('small', null, s.t)); steps.append(x); });
   c.append(steps);
   c.append(full ? el('div', 'dres good', "✅ Bugungi dars tugadi! Bonus sifatida bitta ertak yoki qo'shiq tinglang 🎵") : btn('btn primary big', l.done.length ? 'Davom ettirish' : 'Boshlash', () => runLesson(box)));
   box.append(c);
   const sc = speakCur(), sp = btn('dpick hot', '', () => renderSpeak(box));
   sp.append(el('span', 'dic', '🚀'), el('b', null, `Tez gapirish · ${spState.done.length * 10}/300 ibora`), el('small', null, sc >= 0 ? `Bugun: ${SPK.days[sc].t}. Eng kerakli tayyor iboralar va ular bilan rolli suhbat.` : 'Hammasi tugadi! Qayta takrorlang.'));
   box.append(sp);
+  const gt = gramToday(), gp = btn('dpick hot', '', () => renderGrammar(box));
+  gp.append(el('span', 'dic', '📘'), el('b', null, `Grammatika kursi · ${GR.filter(grPassed).length}/${GR.length} mavzu`), el('small', null, gt ? `Bugun: ${gt.t}. O'zbekcha qoida, misollar, mashqlar va og'zaki tarjima.` : ''));
+  box.append(gp);
   const cards = [
     ['🎙', 'Audio dars (2-3 daqiqa)', "O'rgangan so'zlaringizdan dialog yoki hikoya: ikki xil ovoz, gapma-gap tarjima, takrorlab tinglash rejimi.", () => renderEpisodes(box)],
     ['⚡', 'Tez tarjima', "O'zbekcha gapni 5 soniyada inglizcha ayting. Gapni tarjima qilmasdan, to'g'ridan-to'g'ri aytishga o'rgatadi.", () => runTranslate(box, 8)],
