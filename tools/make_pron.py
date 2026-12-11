@@ -4,7 +4,7 @@ writes server/pron.txt.gz (every word) and web/pron.js (the words used in the ap
 import sys, re, gzip, os, json
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 V = {'AE':'e','AH':'a','AO':'o','AW':'au','AY':'ay','EH':'e','EY':'ey','IH':'i','IY':'i','OW':'ou','OY':'oy','UH':'u','UW':'u'}
-C = {'B':'b','CH':'ch','D':'d','DH':'z','F':'f','G':'g','HH':'h','JH':'j','K':'k','L':'l','M':'m','N':'n','NG':'ng','P':'p','R':'r','S':'s','SH':'sh','T':'t','TH':'s','V':'v','W':'u','Y':'y','Z':'z','ZH':'j'}
+C = {'B':'b','CH':'ch','D':'d','DH':'th','F':'f','G':'g','HH':'h','JH':'j','K':'k','L':'l','M':'m','N':'n','NG':'ng','P':'p','R':'r','S':'s','SH':'sh','T':'t','TH':'th','V':'v','W':'w','Y':'y','Z':'z','ZH':'j'}
 def uz(ph):
     out = []
     for i, p in enumerate(ph):
@@ -14,18 +14,33 @@ def uz(ph):
         # "car", "park" -> a; but "sorry", "borrow" (R starts the next syllable) -> o
         if base == 'AA': out.append('a' if nxt == 'R' and nxt2 not in V and nxt2 not in ('AA', 'ER') else 'o')
         elif base == 'ER': out.append("o'r" if st in '12' else 'ar')
+        elif base == 'HH' and nxt == 'W': continue   # "what" is wot, not hwot
         elif base in V: out.append(V[base])
         else: out.append(C.get(base, ''))
     s = ''.join(out)
     s = s.replace('uu', 'u').replace('yy', 'y').replace('ngk', 'nk').replace('ngg', 'ng')
     return s
-words = {}
+# Of several pronunciations, take the one that follows the spelling best: "thirty" with T (not the
+# American flap D), "Tuesday" / "new" with the Y sound (tyuzdey, nyu), "-day" as dey. Learners read the spelling.
+LET = {'B':'b','CH':'c','D':'d','DH':'t','F':'f','G':'g','HH':'h','JH':'jg','K':'kcq','L':'l','M':'m','N':'n','NG':'n','P':'p','R':'r','S':'sc','SH':'s','T':'t','TH':'t','V':'v','W':'wuo','Z':'zs','ZH':'sg'}
+def fit(w, ph):
+    sc = 0
+    for p in ph:
+        b = re.sub(r'\d', '', p)
+        if b in LET: sc += 1 if any(ch in w for ch in LET[b]) else -2
+    if 'Y' in ph and re.search(r'u|ew|eu', w): sc += 1
+    if w.endswith('day') and ph[-1].startswith('EY'): sc += 1
+    return sc
+alts = {}
 for line in open(sys.argv[1], encoding='utf-8', errors='ignore'):
     line = line.split('#')[0].strip()
     if not line: continue
     w, *ph = line.split()
-    if '(' in w: continue          # keep the first (most common) pronunciation
-    words[w] = uz(ph)
+    alts.setdefault(re.sub(r'\(\d+\)$', '', w), []).append(ph)
+words = {}
+for w, opts in alts.items():
+    best = max(enumerate(opts), key=lambda x: (fit(w, x[1]), -x[0]))[1]   # ties: the first (most common)
+    words[w] = uz(best)
 # British spellings and compounds the American dictionary lacks: try the American form, then two known halves
 def guess(w):
     for a, b in [('our', 'or'), ('yse', 'yze'), ('ise', 'ize'), ('isation', 'ization'), ('llery', 'lry'), ('ogue', 'og'), ('tre', 'ter'), ('ce', 'se'), ('ll', 'l'), ('oghurt', 'ogurt'), ('ae', 'e')]:
@@ -49,5 +64,5 @@ with gzip.open(os.path.join(ROOT, 'server', 'pron.txt.gz'), 'wt', encoding='utf-
 js = '/* Uzbek-letter readings of English words (built by tools/make_pron.py from the CMU Pronouncing Dictionary). */\nconst PRON = ' + json.dumps(sub, separators=(',', ':'), ensure_ascii=False) + ';\n'
 open(os.path.join(ROOT, 'web', 'pron.js'), 'w', encoding='utf-8').write(js)
 print('all', len(words), 'app', len(sub), 'js bytes', len(js))
-for t in ['sorry','borrow','car','park','jewellery','motorway','analyse','flavour','yoghurt','toothache','deadline','work','water','thank','the','think','cat','hot','car','beautiful','improve','engineer','weather','through','could','enough','yesterday']:
+for t in ['thirty','tuesday','new','would','what','three','this','with','city','forty','water','sorry','borrow','car','park','jewellery','motorway','analyse','flavour','yoghurt','toothache','deadline','work','water','thank','the','think','cat','hot','car','beautiful','improve','engineer','weather','through','could','enough','yesterday']:
     print(t, words.get(t))

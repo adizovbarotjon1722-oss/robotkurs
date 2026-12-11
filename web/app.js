@@ -30,7 +30,7 @@ async function api(path, body, raw, ms){
 /* ================= o'qilishi: how English reads in Uzbek letters ("deadline" → "dedlayn") =================
    PRON (web/pron.js) holds the words the app's own texts use; inside Telegram the server's full
    dictionary (126 000 words) fills in the rest, and the answers are kept on the phone. */
-const pronMore = LS.get('pron', {});
+const pronMore = LS.get('pron2', {});
 const pronAsk = new Set(); let pronT = null, pronWait = [];
 const pClean = w => String(w).toLowerCase().replace(/[’`]/g, "'").replace(/^'+|'+$/g, '');
 function pronWord(w){
@@ -59,7 +59,7 @@ function pronFetch(){
   api('/api/pron?w=' + encodeURIComponent(list.join(','))).then(r => r.json()).then(j => {
     list.forEach(w => { pronMore[w] = (j.pron && j.pron[w]) || ''; });
     const keys = Object.keys(pronMore); if (keys.length > 4000) keys.slice(0, keys.length - 4000).forEach(k => delete pronMore[k]);
-    LS.set('pron', pronMore);
+    LS.set('pron2', pronMore);
     const w = pronWait; pronWait = []; w.forEach(f => f());
     if (pronAsk.size) pronT = setTimeout(pronFetch, 300);
   }).catch(() => { pronWait = []; });
@@ -68,6 +68,8 @@ function pronFetch(){
 function rdEl(t, cls){
   const e = el('div', cls || 'rd');
   const fill = () => { const r = uzr(t); e.textContent = r ? (cls === 'rdl' ? r : cls === 'rdi' ? ' [' + r + ']' : '🔤 ' + r) : ''; e.hidden = !r; };
+  /* tap: what the special letters mean */
+  e.onclick = ev => { ev.stopPropagation(); status('', "🔤 th: tilni tishlar orasiga qo'yib (think, the) · w: lablarni dumaloqlab (work) · o'r: «bird» dagi tovush"); };
   const before = pronAsk.size; fill();
   if (pronAsk.size > before || [...String(t).matchAll(/[A-Za-z][A-Za-z'’]*/g)].some(m => pronAsk.has(pClean(m[0])))){ pronWait.push(fill); if (!pronT) pronT = setTimeout(pronFetch, 250); }
   return e;
@@ -237,6 +239,7 @@ function stopSpeaking(){
   speakToken++;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (audioEl){ audioEl.pause(); audioEl.onended = audioEl.onerror = null; audioEl = null; }
+  stopClip();
   q.style.setProperty('--open', 0); q.classList.remove('lipsync'); setTalking(false);
 }
 const MOOD = { excited:'very excited and bubbly', proud:'proud and cheering', love:'soft and affectionate', gentle:'gentle and patient', sad:'soft and caring', surprised:'surprised and amazed', laughing:'giggling and playful', thinking:'curious and thoughtful' };
@@ -249,7 +252,7 @@ const RATES = [0.7, 0.8, 0.85, 0.95, 1.05, 1.2], RATE_NAMES = ['Juda sekin', 'Se
 const effRate = base => spd((+base || 0.95) * (+settings.rate || 0.85) / 0.95);
 async function ttsBlob(text, uz, g, speed){
   speed = spd(uz ? settings.rate : speed);
-  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = 'v3' + voice + settings.style + (uz?'u':'e') + speed + '|' + text; /* not by mood: the same word must not be fetched again when the face changes */
+  const emo = q.dataset.emo, voice = g ? P.voiceFor(settings.char.id, g) : charVoice(), key = 'v4' + voice + settings.style + (uz?'u':'e') + speed + '|' + text; /* not by mood: the same word must not be fetched again when the face changes */
   if (ttsCache.has(key)) return ttsCache.get(key);
   /* the promise is kept, so a word asked for twice (prefetch + play) is fetched once */
   const job = ttsFetch(text, uz, emo, voice, speed).catch(e => { ttsCache.delete(key); throw e; });
@@ -277,9 +280,28 @@ function prefetchVoice(texts, speed){
 let player = null, playerAn = null, playerGain = null, audioUnlocked = false;
 /* loudness of all speech, 5-100% (the AI voices come out loud on many phones) */
 const vol = () => Math.max(0.05, Math.min(1, settings.volume == null ? 0.6 : +settings.volume));
-function applyVolume(){ if (playerGain) playerGain.gain.value = vol(); if (player) player.volume = playerGain ? 1 : vol(); }
+function applyVolume(){ if (clipGain) clipGain.gain.value = vol(); if (playerGain) playerGain.gain.value = vol(); if (player) player.volume = playerGain ? 1 : vol(); }
 function getPlayer(){ if (!player){ player = new Audio(); player.preload = 'auto'; player.setAttribute('playsinline', ''); } return player; }
 const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+/* Phones and Bluetooth speakers switch the sound off after a few seconds of quiet and need about half a second
+   to wake up, so the first word of the next sentence was lost. While Qumri speaks (and 25 s after) a hiss far
+   too quiet to hear keeps the sound path awake. */
+let warmSrc = null, warmGain = null, warmT = null, warmAt = 0;
+function warmOn(){
+  clearTimeout(warmT); warmT = setTimeout(warmOff, 25000);
+  if (warmSrc || listening) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume();
+    const b = actx.createBuffer(1, actx.sampleRate, actx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * 0.0005;
+    warmSrc = actx.createBufferSource(); warmSrc.buffer = b; warmSrc.loop = true;
+    warmGain = actx.createGain(); warmGain.gain.value = 1; warmSrc.connect(warmGain); warmGain.connect(actx.destination);
+    warmSrc.start(); warmAt = Date.now();
+  } catch(e){ warmSrc = null; }
+}
+function warmOff(){ clearTimeout(warmT); if (warmSrc){ try { warmSrc.stop(); warmSrc.disconnect(); } catch(e){} warmSrc = null; } }
+/* wait until the sound path has been awake for 0.6 s */
+const warmWait = () => { const w = warmAt + 600 - Date.now(); return w > 0 ? sleep(w) : Promise.resolve(); };
 function unlockAudio(){
   if (audioUnlocked) return; audioUnlocked = true;
   const a = getPlayer(); a.src = SILENT; a.play().catch(() => { audioUnlocked = false; });
@@ -313,12 +335,40 @@ function lipSync(audio){
     requestAnimationFrame(loop);
   } catch(e){}
 }
+/* The voice is played through Web Audio: the clip is decoded first and then mixed, sample-exact, into a sound
+   stream that is already running (the quiet hiss above). An <audio> element on Android starts its own stream
+   and the phone lost the first word (the subject of the sentence) while that stream was starting. */
+const decoded = new WeakMap();
+let clip = null, clipGain = null, clipAn = null;
+const decodeBlob = b => { if (!decoded.has(b)) decoded.set(b, b.arrayBuffer().then(ab => new Promise((res, rej) => actx.decodeAudioData(ab, res, rej)))); return decoded.get(b); };
+function stopClip(){ if (clip){ const c = clip; clip = null; try { c.src.onended = null; c.src.stop(); } catch(e){} c.done(); } }
+function playClip(buf, rate){
+  return new Promise(res => {
+    if (!clipGain){ clipGain = actx.createGain(); clipAn = actx.createAnalyser(); clipAn.fftSize = 512; clipGain.connect(clipAn); clipAn.connect(actx.destination); }
+    clipGain.gain.value = vol();
+    const src = actx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(clipGain);
+    let fin = false, guard = null;
+    const done = () => { if (fin) return; fin = true; clearTimeout(guard); if (clip && clip.src === src) clip = null; q.style.setProperty('--open', 0); q.classList.remove('lipsync'); res(); };
+    clip = { src, done }; src.onended = done;
+    guard = setTimeout(done, buf.duration * 1000 / rate + 2500);
+    src.start(actx.currentTime + 0.06);
+    const an = clipAn, a = new Uint8Array(an.fftSize); q.classList.add('lipsync');
+    const loop = () => { if (fin) return; an.getByteTimeDomainData(a); let t = 0; for (let i = 0; i < a.length; i++){ const v = (a[i] - 128) / 128; t += v * v; } q.style.setProperty('--open', Math.min(1, Math.sqrt(t / a.length) * 6.5).toFixed(2)); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  });
+}
 function sayAI(text, uz, g, speed){
   return ttsBlob(text, uz, g, speed).then(async b => {
     /* the audio path must be awake before playing, or the start of the sentence is lost */
     try { if (actx && actx.state === 'suspended') await Promise.race([actx.resume(), sleep(400)]); } catch(e){}
+    warmOn(); await warmWait();
+    const pr = /wav/i.test(b.type || '') ? spd(speed) / spd(settings.rate) : 1;
+    if (actx && actx.state === 'running' && warmSrc){
+      let buf = null; try { buf = await decodeBlob(b); } catch(e){}
+      if (buf) return playClip(buf, Math.max(0.6, Math.min(1.5, pr))).then(() => null);
+    }
     return b;
-  }).then(b => new Promise(res => {
+  }).then(b => !b ? null : new Promise(res => {
     const url = URL.createObjectURL(b); audioEl = getPlayer(); audioEl.src = url;
     /* only a voice that could not be made at this speed (Gemini/Groq WAV) is slowed down on the phone */
     const pr = /wav/i.test(b.type || '') ? spd(speed) / spd(settings.rate) : 1;
@@ -374,14 +424,14 @@ async function speakParts(parts, opts){
   stopSpeaking(); const my = ++speakToken;
   parts = parts.filter(p => p.text && (!p.uz || p.force || settings.readUz) && !(p.opt && !useAIVoice() && !uzVoice()));
   if (!parts.length) return opts.after && opts.after();
-  setTalking(true); activity();
+  setTalking(true); activity(); warmOn();
   for (const p of parts){
     if (my !== speakToken) return;
     if (p.onStart) p.onStart();
     if (p.uz && uzAIDown > Date.now() && !uzVoice()){ if (p.onStart) await sleep(Math.min(1800, 300 + p.text.length * 25)); continue; }
     if (useAIVoice() && !(p.uz && uzAIDown > Date.now())){ try { await sayAI(p.text, p.uz, p.g, effRate(p.rate || opts.rate)); continue; } catch(e){ if (p.uz){ uzAIDown = Date.now() + 10 * 60000; if (!uzVoice()) continue; } else if (SERVER && e.code !== 'rate_limited' && e.code !== 'slow' && e.code !== 'net') serverVoice = false; } }
     if (SERVER && !hasBrowserVoice()){ noVoiceNote(); continue; }
-    await sayBrowser(p.text, effRate(p.rate || opts.rate), p.uz, p.g);
+    await warmWait(); await sayBrowser(p.text, effRate(p.rate || opts.rate), p.uz, p.g);
     if (p.pause) await sleep(p.pause);
   }
   if (my !== speakToken) return;
@@ -470,7 +520,7 @@ async function listenRecorder(lang){
 }
 function startListen(opts){
   if (listening || busy || micBlocked) return false;
-  stopSpeaking();
+  stopSpeaking(); warmOff();
   listenOpts = opts || { onDone: (t, c, d) => send(t, d), retry: () => settings.handsfree && !settings.ptt && room === 'talk' && startListen() };
   listening = true; $('talk').classList.add('on'); setEmo('listening'); status('listening', listenOpts.hold ? "Eshityapman… tugmani qo'yib yuborsangiz, yuboriladi" : 'Eshityapman…'); activity();
   if (TG && TG.HapticFeedback) try { TG.HapticFeedback.impactOccurred('light'); } catch(e){}
@@ -661,7 +711,7 @@ function openTopics(){
 }
 /* today's target words for the conversation: due words first, then the ones still being learned (not used yet today) */
 function targetWords(n){
-  const t = today(), list = words.filter(w => w && w.w && (w.box||0) <= 3 && w.usedDay !== t && w.src !== 'pattern' && w.w.length <= 30);
+  const t = today(), list = words.filter(w => w && w.w && (w.box||0) < LEARNED && w.usedDay !== t && w.src !== 'pattern' && w.w.length <= 30);
   const d = list.filter(w => (w.due||'') <= t).sort((a,b) => ((a.used||0) - (b.used||0)) || ((a.box||0) - (b.box||0)));
   const rest = list.filter(w => (w.due||'') > t && (w.box||0) >= 1).sort((a,b) => (a.box||0) - (b.box||0));
   return d.concat(rest).slice(0, n || 5);
@@ -779,10 +829,14 @@ document.addEventListener('keyup', e => { if (e.code === 'Space' && settings.ptt
 if (micBlocked) micOff(SERVER ? "Bu Telegram versiyasida mikrofon yo'q. Yozib gaplashing." : "Bu yerda ovoz tanish yo'q. Pastga yozib gaplashing.");
 
 /* ================= words: spaced repetition ================= */
-/* days until the next review, by box. A learned word ("yodlandi") never leaves: it comes back once a week,
-   so nothing is forgotten; a miss sends it back to the start. */
-const STEPS = [0, 1, 2, 3, 5, 7, 7];
-const BOXNAME = ['yangi','1-bosqich','2-bosqich','3-bosqich','4-bosqich','5-bosqich','yodlandi'];
+/* "Yodlash zinapoyasi": 5 stars. A word goes up one star at most once a day (a right answer on the same day
+   counts once), so a star means "remembered on a new day". 3 stars = learned (yodlangan): remembered on 3
+   different days. 5 stars come back every week forever, so nothing is forgotten. A miss takes 2 stars away.
+   Days until the next review, by stars: */
+const STEPS = [0, 1, 2, 4, 7, 7];
+const LEARNED = 3;
+const stars = b => '★'.repeat(b || 0) + '☆'.repeat(5 - (b || 0));
+const BOXNAME = ['yangi so\'z', stars(1), stars(2), stars(3) + ' yodlangan', stars(4) + ' yodlangan', stars(5) + ' mustahkam'];
 const PACKS = {
   daily:  { uz:'Har kuni', items:"wake up|uyg'onmoq|I wake up at seven.;busy|band|I'm busy today.;tired|charchagan|I'm so tired!;in a hurry|shoshilib|Sorry, I'm in a hurry.;usually|odatda|I usually walk to work.;weekend|dam olish kunlari|What did you do at the weekend?;neighbour|qo'shni|My neighbour is very kind.;chores|uy ishlari|I do the chores on Sunday.;take a nap|bir oz uxlab olmoq|I take a nap after lunch.;on my way|yo'ldaman|I'm on my way!" },
   feel:   { uz:"His-tuyg'ular", items:"excited|hayajonlangan|I'm excited about the trip.;worried|xavotirda|Don't be worried.;proud|faxrlanmoq|I'm proud of you.;bored|zerikkan|I'm bored at home.;nervous|hayajonda, asabiy|I feel nervous before exams.;grateful|minnatdor|I'm grateful for your help.;upset|xafa|She was upset yesterday.;relaxed|xotirjam|I feel relaxed by the sea.;confused|chalkashgan|I'm a bit confused.;lonely|yolg'iz (his)|Sometimes I feel lonely." },
@@ -833,18 +887,20 @@ function addWords(list, src, max){
 }
 const due = () => words.filter(w => w.due <= today());
 const weekly = w => w.box >= STEPS.length - 1;
+const inDays = d => { const n = Math.round((new Date(d) - new Date(today())) / 864e5); return n <= 0 ? 'bugun' : n === 1 ? 'ertaga' : n + ' kundan keyin'; };
 /* reviews planned under the old, longer steps (15 and 30 days) come no later than a week from now */
-function capDue(){ const lim = addDays(7); let n = 0; words.forEach(w => { if (w.due > lim){ w.due = lim; n++; } }); if (n) LS.set('words', words); }
+function capDue(){ const lim = addDays(7); let n = 0; words.forEach(w => { if ((w.box || 0) > 5){ w.box = 5; n++; } if (w.due > lim){ w.due = lim; n++; } }); if (n) LS.set('words', words); }
 capDue();
 function grade(w, ok){
   /* ok: true (bilaman), false (eslay olmadim), 'hard' (qiyin: same step, sooner), 'known' (already knew it) */
-  if (ok === 'known'){ w.box = STEPS.length - 1; w.due = addDays(7); }
-  else if (ok === 'hard'){ w.box = Math.max(1, w.box); w.due = addDays(Math.max(1, Math.floor(STEPS[w.box] / 2))); }
-  else if (ok){ w.box = Math.min(STEPS.length - 1, w.box + 1); w.due = addDays(STEPS[w.box]); }
-  else { w.box = Math.min(w.box, 1); w.due = today(); }
+  const t = today(); w.box = Math.max(0, Math.min(5, +w.box || 0));
+  if (ok === 'known'){ w.box = 5; w.due = addDays(7); w.up = t; }
+  else if (ok === 'hard'){ w.box = Math.max(1, w.box); w.due = addDays(1); }
+  else if (ok){ if (w.up !== t || !w.box){ w.box = Math.min(5, w.box + 1); w.up = t; } w.due = addDays(Math.max(1, STEPS[w.box])); }
+  else { w.box = Math.max(w.box ? 1 : 0, w.box - 2); w.due = t; }
   w.seen = (w.seen||0) + 1; w.t = Date.now(); LS.set('words', words); activity();
 }
-let wmode = 'cards', queue = [], cur = null, sessionOk = 0;
+let wmode = 'smart', queue = [], cur = null, sessionOk = 0;
 function buildQueue(){ queue = due().sort((a,b) => (b.box - a.box) || 0).slice(0, 25); }
 function renderPractice(){
   const box = $('practice'); box.innerHTML = '';
@@ -864,6 +920,15 @@ function renderPractice(){
     return;
   }
   if (wmode === 'voice') return renderVoice(box);
+  /* "Aqlli takrorlash": the exercise grows with the word's stars: see and hear it -> pick its meaning ->
+     pick the English from the Uzbek -> write it yourself. Harder recall is what makes it stick. */
+  if (wmode === 'smart'){
+    const b = cur.box || 0;
+    if (b <= 1 || words.length < 4) return renderCard(box);
+    if (b === 2) return renderQuiz(box, false);
+    if (b === 3 || cur.src === 'pattern' || isPhr(cur)) return renderQuiz(box, true);
+    return renderWrite(box);
+  }
   if (wmode === 'quiz' && words.length >= 4) return renderQuiz(box);
   if (wmode === 'write' && cur.src !== 'pattern') return renderWrite(box);
   renderCard(box);
@@ -872,7 +937,7 @@ function renderCard(box){
   let flipped = false;
   const deck = el('div','deck'), card = el('div','card'); card.tabIndex = 0; card.setAttribute('role','button'); card.setAttribute('aria-label','Kartochkani aylantirish');
   const front = el('div','face'), back = el('div','face back');
-  front.append(el('div','box', weekly(cur) ? '🔁 Haftalik takror · yodlangan so\'z' : BOXNAME[cur.box] || ''), el('div','big', cur.w), rdEl(cur.w, 'rd rdbig'));
+  front.append(el('div','box', (weekly(cur) ? '🔁 Haftalik takror · ' : '') + (BOXNAME[cur.box] || '')), el('div','big', cur.w), rdEl(cur.w, 'rd rdbig'));
   if (cur.sound) front.append(el('div','sound', '[' + cur.sound + ']'));
   front.append(el('div','hint',"Bosing va tarjimasini ko'ring"));
   back.append(el('div','big', cur.w), rdEl(cur.w), el('div','uz', cur.uz));
@@ -895,13 +960,13 @@ function renderCard(box){
 }
 /* the line under "So'zlar": counted fresh after every answer.
    takrorlash = seen before and due now, yangi = never studied yet, yodlangan = passed reviews over 5+ days (box 4+) */
-function isLearned(w){ return (w.box || 0) >= 4; }
+function isLearned(w){ return (w.box || 0) >= LEARNED; }
 function wSubPaint(){
   const d = due(), rev = d.filter(w => w.seen).length, neu = d.length - rev, wk = d.filter(weekly).length, learned = words.filter(isLearned).length;
   const sub = $('wSub'); sub.innerHTML = '';
   const part = (t, fn) => { const b = el('button', 'wsubl', t); b.type = 'button'; b.onclick = fn; return b; };
-  sub.append(part(`${rev} ta takrorlash` + (wk ? ` (${wk} tasi haftalik)` : ''), () => { wmode = 'cards'; queue = []; renderPractice(); }), document.createTextNode(' · '));
-  if (neu) sub.append(part(`${neu} ta yangi`, () => { wmode = 'cards'; queue = []; renderPractice(); }), document.createTextNode(' · '));
+  sub.append(part(`${rev} ta takrorlash` + (wk ? ` (${wk} tasi haftalik)` : ''), () => { if (wmode === 'mistakes' || wmode === 'voice') wmode = 'smart'; paintWm(); queue = []; renderPractice(); }), document.createTextNode(' · '));
+  if (neu) sub.append(part(`${neu} ta yangi`, () => { if (wmode === 'mistakes' || wmode === 'voice') wmode = 'smart'; paintWm(); queue = []; renderPractice(); }), document.createTextNode(' · '));
   sub.append(part(`${learned} ta yodlangan`, renderLearned));
 }
 /* the learned words, newest first, each can be heard; tapping the count opens this */
@@ -910,29 +975,30 @@ function renderLearned(){
   const box = $('practice'); box.innerHTML = '';
   const list = words.filter(isLearned).sort((a, b) => (b.t || 0) - (a.t || 0));
   const c = el('div', 'dcard');
-  c.append(el('div', 'dstep', `✅ Yodlangan so'zlar · ${list.length} ta`), el('p', 'note', "Kamida 4 marta to'g'ri takrorlangan so'zlar (oxirgisi 5+ kun oraliqda). Ular unutilmasligi uchun haftada bir qaytib keladi. So'zni bosing, eshiting."));
+  c.append(el('div', 'dstep', `✅ Yodlangan so'zlar · ${list.length} ta`), el('p', 'note', "3 ta turli kunda to'g'ri eslangan so'zlar (★★★ va undan yuqori). Ular unutilmasligi uchun vaqti-vaqti bilan qaytib keladi, ★★★★★ so'zlar haftada bir. So'zni bosing, eshiting."));
   const ul = el('div', 'lwords');
-  list.forEach(w => { const r = btn('lword', '', () => speakParts([{ text: w.w, rate: 0.85 }])); r.append(el('b', null, w.w), el('span', null, ' — ' + w.uz), el('small', null, w.due ? ' · keyingi takror: ' + w.due : '')); ul.append(r); });
-  if (!list.length) ul.append(el('p', 'note', "Hali yodlangan so'z yo'q. Har kuni takrorlang: so'z 4 marta to'g'ri topilgach shu yerga tushadi."));
+  list.forEach(w => { const r = btn('lword', '', () => speakParts([{ text: w.w, rate: 0.85 }])); r.append(el('b', null, w.w), el('span', null, ' — ' + w.uz), el('small', null, ' · ' + stars(w.box) + (w.due ? ' · keyingi: ' + inDays(w.due) : ''))); ul.append(r); });
+  if (!list.length) ul.append(el('p', 'note', "Hali yodlangan so'z yo'q. Har kuni takrorlang: so'z 3 ta turli kunda to'g'ri topilgach shu yerga tushadi."));
   c.append(ul, btn('btn', '← Orqaga', () => { queue = []; renderPractice(); }));
   box.append(c);
 }
 function next(card, ok){
   grade(cur, ok); queue.shift(); if (!ok) queue.push(cur); else sessionOk++;
+  status('', `${cur.w}: ${stars(cur.box)} · keyingi takror ${inDays(cur.due)}`);
   wSubPaint();
   if (ok && TG && TG.HapticFeedback) try { TG.HapticFeedback.notificationOccurred('success'); } catch(e){}
   if (card){ card.classList.add(ok ? 'out-r' : 'out-l'); setTimeout(renderPractice, 300); } else renderPractice();
   renderBadge(); renderWordList(); renderCourse();
 }
-function renderQuiz(box){
+function renderQuiz(box, rev){
   /* phrases are asked among phrases, words among words: mixed options gave away the answer and looked jumbled */
   const kind = isPhr(cur), same = x => x && x.w && x.uz && x.w !== cur.w && x.uz !== cur.uz && isPhr(x) === kind;
   let others = shuffle(words.filter(same)).slice(0, 3);
   if (others.length < 3) others = others.concat(shuffle((kind ? phraseBank() : CORE.list).filter(x => same(x) && !others.some(o => o.uz === x.uz))).slice(0, 3 - others.length));
-  const reverse = Math.random() < 0.4;
+  const reverse = rev != null ? rev : Math.random() < 0.4;
   const opts = others.concat([cur]).sort(() => Math.random() - 0.5);
   const qz = el('div','quiz');
-  qz.append(el('div','box', reverse ? 'Inglizchasini toping' : "Ma'nosini toping"), el('div','qword', reverse ? cur.uz : cur.w));
+  qz.append(el('div','box', (reverse ? 'Inglizchasini toping' : "Ma'nosini toping") + ' · ' + stars(cur.box)), el('div','qword', reverse ? cur.uz : cur.w));
   if (!reverse) qz.append(rdEl(cur.w));
   if (!reverse) setTimeout(() => speak(cur.w, 0.85), 250);
   prefetchVoice([queue[1] && queue[1].w]);
@@ -1044,7 +1110,7 @@ function renderCourse(){
   const map = new Map(words.map(w => [String(w.w).toLowerCase(), w])), cur = vlevel();
   /* overview: every level at a glance */
   const stat = {}; VLEVELS.forEach(l => stat[l] = { total:0, added:0, learned:0 });
-  CORE.list.forEach(x => { const s = stat[coreLevel(x.i)]; s.total++; const w = map.get(x.w.toLowerCase()); if (w){ s.added++; if (w.box >= 4) s.learned++; } });
+  CORE.list.forEach(x => { const s = stat[coreLevel(x.i)]; s.total++; const w = map.get(x.w.toLowerCase()); if (w){ s.added++; if (isLearned(w)) s.learned++; } });
   const tabs = el('div', 'vtabs');
   VLEVELS.forEach(l => { const s = stat[l], b = btn('vtab' + (l === cur ? ' on' : ''), '', () => { settings.vlevel = l; saveSettings(); renderCourse(); renderPacks(); });
     const bar = el('i'); bar.style.setProperty('--p', (s.learned / s.total * 100).toFixed(1) + '%'); b.append(el('b', null, l), el('small', null, `${s.learned}/${s.total}`), bar); tabs.append(b); });
@@ -1139,6 +1205,7 @@ function renderPronBox(){
   box.append(inp, out, el('p', 'note', "O'qilishi taxminiy: inglizcha tovushlarni o'zbek harflari bilan yozdik. «th» s yoki z deb yozilgan, lekin til uchini tishlar orasiga qo'yib aytiladi; «w» u deb yozilgan, lablar dumaloq bo'ladi."));
 }
 function renderWordsRoom(){ renderPronBox(); renderPractice(); renderCourse(); renderPacks(); renderWordList(); renderBadge(); }
+function paintWm(){ document.querySelectorAll('[data-wm]').forEach(x => x.setAttribute('aria-pressed', x.dataset.wm === wmode)); }
 document.querySelectorAll('[data-wm]').forEach(b => b.onclick = () => { stopDrill(); wmode = b.dataset.wm; document.querySelectorAll('[data-wm]').forEach(x => x.setAttribute('aria-pressed', x === b)); renderPractice(); });
 
 /* ================= words by voice =================

@@ -151,7 +151,7 @@ function cleanState(s) {
   const str = (v, n) => String(v == null ? '' : v).slice(0, n);
   const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
   if (Array.isArray(s.words)) out.words = s.words.slice(-4000).filter((w) => w && w.w).map((w) => ({
-    w: str(w.w, 60), uz: str(w.uz, 120), ex: str(w.ex, 200), box: Math.max(0, Math.min(6, +w.box || 0)), due: day(w.due) || '1970-01-01',
+    w: str(w.w, 60), uz: str(w.uz, 120), ex: str(w.ex, 200), box: Math.max(0, Math.min(5, +w.box || 0)), up: day(w.up), due: day(w.due) || '1970-01-01',
     src: str(w.src, 8), seen: Math.max(0, +w.seen || 0), used: Math.max(0, +w.used || 0), sound: str(w.sound, 60) || undefined, trick: str(w.trick, 400) || undefined, t: Math.max(0, +w.t || 0) || undefined, usedDay: day(w.usedDay) }));
   if (Array.isArray(s.tests)) out.tests = s.tests.slice(-24).filter((x) => x && day(x.day)).map((x) => {
     const n = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v || 0)));

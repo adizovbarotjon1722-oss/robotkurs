@@ -123,7 +123,7 @@ async function cmdStats(msg, user) {
   const weak = S.prompts.weakOf(st.mistakes).slice(0, 3), sp = S.prompts.wpm(st.flu, lastDays(7));
   const extra = (sp ? `\n🗣 Gapirish tezligi: <b>${sp} so'z/daqiqa</b> (7 kun)` : '') + (weak.length ? `\n🎯 Zaif tomonlar: ${weak.map((x) => esc(x.label) + ' (' + x.n + ')').join(', ')}` : '');
   await say(msg.chat.id,
-    `📊 <b>Natijalaringiz</b>\n\n🔥 Ketma-ket: <b>${streak(st)} kun</b>\n⏱ Bugun: <b>${minutes(st, t)}/${goal} daqiqa</b>\n🕰 Jami: ${total} daqiqa\n📚 So'zlar: ${w.length} ta, yodlangan: ${w.filter((x) => (x.box || 0) >= 4).length} ta\n🔁 Bugun takrorlash: ${dueWords(st).length} ta${extra}\n\n${q.premium ? '⭐ Premium faol' : `Bugun ${q.left} ta bepul javob qoldi`}`,
+    `📊 <b>Natijalaringiz</b>\n\n🔥 Ketma-ket: <b>${streak(st)} kun</b>\n⏱ Bugun: <b>${minutes(st, t)}/${goal} daqiqa</b>\n🕰 Jami: ${total} daqiqa\n📚 So'zlar: ${w.length} ta, yodlangan: ${w.filter((x) => (x.box || 0) >= 3).length} ta\n🔁 Bugun takrorlash: ${dueWords(st).length} ta${extra}\n\n${q.premium ? '⭐ Premium faol' : `Bugun ${q.left} ta bepul javob qoldi`}`,
     { reply_markup: appKeyboard() });
 }
 async function cmdWords(msg, user) {

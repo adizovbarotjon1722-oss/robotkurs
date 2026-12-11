@@ -80,6 +80,11 @@ async function slot(fn) {
 
 const rateOf = (m) => { try { return JSON.parse(fs.readFileSync(m + '.json', 'utf8')).audio.sample_rate || 22050; } catch (e) { return 22050; } };
 const rates = {};
+function hiss(rate, sec) {
+  const n = Math.round(rate * sec), b = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round((Math.random() * 2 - 1) * 14), i * 2); /* about -67 dB: not heard */
+  return b;
+}
 function wav(pcm, rate) {
   const h = Buffer.alloc(44);
   h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16);
@@ -97,7 +102,7 @@ async function speak(text, female, format, speed) {
   const sp = Math.min(1.3, Math.max(0.6, +speed || 1));
   if ((format === 'mp3' || format === 'opus') && !hasFfmpeg()) format = format === 'mp3' ? 'wav' : format;
   if (format === 'opus' && !hasFfmpeg()) throw new Error('ffmpeg missing');
-  const key = crypto.createHash('sha1').update(['v3', path.basename(m), sp.toFixed(2), format, text].join('|')).digest('hex') + '.' + (format === 'opus' ? 'ogg' : format);
+  const key = crypto.createHash('sha1').update(['v4', path.basename(m), sp.toFixed(2), format, text].join('|')).digest('hex') + '.' + (format === 'opus' ? 'ogg' : format);
   const short = text.length <= 220;
   const hit = short && cacheGet(key);
   if (hit) return { buf: hit, mime: MIME[format] };
@@ -106,8 +111,9 @@ async function speak(text, female, format, speed) {
       const rate = rates[m] || (rates[m] = rateOf(m));
       const pcm = await run(BIN, ['--model', m, '--output_raw', '--length_scale', (1 / sp).toFixed(2), '--sentence_silence', format === 'opus' ? '0.7' : '0.35', '--quiet'], text + '\n', 60000);
       if (pcm.length < 2000) throw new Error('no audio');
-      /* a quarter second of silence first: phones and Bluetooth speakers wake up slowly and used to swallow the first word */
-      const w = wav(Buffer.concat([Buffer.alloc(Math.round(rate * 0.45) * 2), pcm]), rate);
+      /* half a second of a very quiet hiss first (not digital silence: Bluetooth speakers and some phones stay asleep
+         on pure zeros and wake only on real sound, swallowing the first word) and a little after the end */
+      const w = wav(Buffer.concat([hiss(rate, 0.55), pcm, hiss(rate, 0.25)]), rate);
       if (format === 'wav') return w;
       const args = format === 'opus'
         ? ['-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg', 'pipe:1']

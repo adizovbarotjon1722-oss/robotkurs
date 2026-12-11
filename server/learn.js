@@ -5,8 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-/* a learned word (top box) comes back every week, so nothing is forgotten */
-const STEPS = [0, 1, 2, 3, 5, 7, 7];
+/* 5 stars, one star at most per day; 3 stars = learned; 5 stars come back every week (same as web/app.js) */
+const STEPS = [0, 1, 2, 4, 7, 7];
+const LEARNED = 3;
 const tday = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(d || new Date());
 const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return tday(d); };
 
@@ -22,9 +23,9 @@ try {
 function pair(recent) { const r = new Set(recent || []); const pool = PAIRS.filter((x) => !r.has(x.en)); const use = pool.length ? pool : PAIRS; return use[Math.floor(Math.random() * use.length)] || null; }
 
 function grade(w, ok) {
-  w.box = Math.max(0, Math.min(STEPS.length - 1, +w.box || 0));
-  if (ok) { w.box = Math.min(STEPS.length - 1, w.box + 1); w.due = addDays(STEPS[w.box]); }
-  else { w.box = Math.min(w.box, 1); w.due = tday(); }
+  const t = tday(); w.box = Math.max(0, Math.min(5, +w.box || 0));
+  if (ok) { if (w.up !== t || !w.box) { w.box = Math.min(5, w.box + 1); w.up = t; } w.due = addDays(Math.max(1, STEPS[w.box])); }
+  else { w.box = Math.max(w.box ? 1 : 0, w.box - 2); w.due = t; }
   w.seen = (w.seen || 0) + 1; w.t = Date.now();
   return w;
 }
@@ -32,7 +33,7 @@ const isDue = (w) => (w.due || '') <= tday();
 
 /* words for today's conversation: due first, then the ones still being learned; skip those already used today */
 function targets(words, n) {
-  const t = tday(), list = (words || []).filter((w) => w && w.w && (w.box || 0) <= 3 && w.usedDay !== t && w.src !== 'pattern' && w.w.length <= 30);
+  const t = tday(), list = (words || []).filter((w) => w && w.w && (w.box || 0) < LEARNED && w.usedDay !== t && w.src !== 'pattern' && w.w.length <= 30);
   const due = list.filter((w) => (w.due || '') <= t).sort((a, b) => (a.used || 0) - (b.used || 0) || (a.box || 0) - (b.box || 0));
   const rest = list.filter((w) => (w.due || '') > t && (w.box || 0) >= 1).sort((a, b) => (a.box || 0) - (b.box || 0));
   return due.concat(rest).slice(0, n || 5);
@@ -80,4 +81,4 @@ function reviewList(words, n) {
   return due.concat(more).slice(0, n).map((w) => w.w);
 }
 
-module.exports = { studied, pair, STEPS, grade, isDue, targets, usedWords, markUsed, options, reviewList, tday, coreSize: () => CORE.length };
+module.exports = { LEARNED, studied, pair, STEPS, grade, isDue, targets, usedWords, markUsed, options, reviewList, tday, coreSize: () => CORE.length };
