@@ -846,6 +846,7 @@ const PACKS = {
   work:   { uz:"Ish va o'qish", items:"deadline|oxirgi muddat|The deadline is Friday.;colleague|hamkasb|My colleague helped me.;salary|maosh|The salary is good.;improve|yaxshilamoq|I want to improve my English.;skill|ko'nikma|Speaking is an important skill.;goal|maqsad|My goal is to speak fluently.;schedule|jadval|My schedule is full.;experience|tajriba|I have two years of experience.;achieve|erishmoq|You can achieve it!;give up|taslim bo'lmoq|Don't give up!" }
 };
 Object.entries(window.QumriPacks || {}).forEach(([k, p]) => { if (!PACKS[k]) PACKS[k] = p; });
+Object.entries(window.QumriPacks2 || {}).forEach(([k, p]) => { if (!PACKS[k]) PACKS[k] = p; });
 /* ===== 3000-word course (by frequency, 6 levels) and sentence patterns ===== */
 const CORE = (() => {
   const c = window.QumriCore || {};
@@ -1089,6 +1090,7 @@ const PAT_LV = {};
   .forEach(w => PAT_LV[w] = 'B2');
 const patLevel = w => PAT_LV[w] || 'A2';
 const PACK_LV = { daily:'A1', food:'A1', travel:'A1', home:'A1', shopping:'A1', city:'A1', time:'A1', feel:'A2', talk:'A2', work:'A2', health:'A2', polite:'A2', trip:'A2', tech:'A2', phrasal:'B1', opinion:'B1', linkers:'B1', jobtalk:'B1', meetings:'B1', engineer:'B1', feelings2:'B2' };
+Object.entries(window.QumriPacks2 || {}).forEach(([k, p]) => { if (!PACK_LV[k]) PACK_LV[k] = p.lv; });
 const vlevel = () => VLEVELS.includes(settings.vlevel) ? settings.vlevel : ({ A2:'A2', B1:'B1', B2:'B2', C1:'B2' }[settings.level] || 'A2');
 const levelWords = lv => CORE.list.filter(x => coreLevel(x.i) === lv);
 /* new course words come from the chosen level first, then the next ones */
@@ -1202,7 +1204,7 @@ function renderPronBox(){
   const show = () => { out.replaceChildren(); const v = inp.value.trim(); if (!v) return; const r = rdEl(v, 'rd rdbig'); out.append(r, btn('tool', '🔊 Tinglash', () => speakParts([{ text: v, rate: 0.85 }])));
     if (r.hidden && !SERVER) out.append(el('p', 'note', "Bu so'z ichki lug'atda yo'q: Telegram ilovasida to'liq lug'at (126 ming so'z) ishlaydi.")); };
   inp.oninput = () => { clearTimeout(t); t = setTimeout(show, 350); };
-  box.append(inp, out, el('p', 'note', "O'qilishi taxminiy: inglizcha tovushlarni o'zbek harflari bilan yozdik. «th» s yoki z deb yozilgan, lekin til uchini tishlar orasiga qo'yib aytiladi; «w» u deb yozilgan, lablar dumaloq bo'ladi."));
+  box.append(inp, out, el('p', 'note', "O'qilishi taxminiy: inglizcha tovushlarni o'zbek harflari bilan yozdik. «th» — til uchi tishlar orasida (think, this); «w» — lablar dumaloq, qisqa «u» (what = wat); «r» yumshoq aytiladi."));
 }
 function renderWordsRoom(){ renderPronBox(); renderPractice(); renderCourse(); renderPacks(); renderWordList(); renderBadge(); }
 function paintWm(){ document.querySelectorAll('[data-wm]').forEach(x => x.setAttribute('aria-pressed', x.dataset.wm === wmode)); }
