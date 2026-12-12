@@ -1512,6 +1512,7 @@ async function initTelegram(){
     if (start === 'words' || start === 'drill' || start === 'fun'){ setRoom(start); sync(); }
     if (start === 'audio'){ setRoom('drill'); renderEpisodes($('drill')); sync(); }
     if (start === 'speak'){ setRoom('drill'); renderSpeak($('drill')); sync(); }
+    if (start === 'video'){ setRoom('drill'); renderVideo($('drill')); sync(); }
     if (start === 'gram'){ setRoom('drill'); renderGrammar($('drill')); sync(); }
   } catch(e){ status('', errText(e)); }
   window.addEventListener('pagehide', () => { if (syncT){ clearTimeout(syncT); pushState(); } });
@@ -2417,6 +2418,42 @@ function renderGrammar(box){
   });
 }
 
+/* ---- Kunlik video: a real short English video or podcast, then say what it was about ---- */
+const VID = window.QumriVideo || { items: [], cats: {}, asks: [], today(){ return null; } };
+let vidSt = LS.get('vid', { cat: 'work', skip: 0, day: '', seen: [] });
+const vidSave = () => LS.set('vid', vidSt);
+function vidToday(){ if (vidSt.day !== today()){ vidSt.day = today(); vidSt.skip = 0; vidSave(); } return VID.today(vidSt.cat, today(), vidSt.skip); }
+function renderVideo(box, onDone){
+  stopSpeaking(); stopFunAudio(); box.innerHTML = '';
+  const v = vidToday(); const c = el('div', 'dcard');
+  c.append(el('div', 'dstep', '📺 Kunlik video · 5-10 daqiqa'));
+  const tabs = el('div', 'llen');
+  Object.entries(VID.cats).forEach(([k, x]) => tabs.append(btn('chip' + (vidSt.cat === k ? ' on' : ''), x.ic + ' ' + x.t, () => { vidSt.cat = k; vidSt.skip = 0; vidSave(); renderVideo(box, onDone); })));
+  c.append(tabs);
+  if (!v){ box.append(c); return; }
+  c.append(el('div', 'dtitle', v.t), el('div', 'gsub', `Daraja: ${v.lv} · inglizcha subtitr bilan ko'ring`));
+  const how = el('ol', 'popsteps');
+  ["Avval subtitrsiz, ekranga qaramay tinglang: qancha tushundingiz?", "Endi inglizcha subtitr bilan ko'ring. ✂️ Bo'lib-bo'lib rejimida 2-3 gapni ovoz chiqarib takrorlang.", "Oxirida pastdagi 3 savolga ovoz chiqarib javob bering: shu eng muhim qadam."].forEach(t => how.append(el('li', null, t)));
+  c.append(how);
+  let done = false;
+  const mark = () => { if (done) return; done = true; if (!vidSt.seen.includes(v.id)){ vidSt.seen.push(v.id); vidSt.seen = vidSt.seen.slice(-200); vidSave(); } activity(); };
+  realSong(c, v.q, mark);
+  const qs = el('ol', 'dqs'); VID.asks.forEach(([en, uz]) => { const li = el('li'); li.append(el('b', null, en), el('div', 'tquz', uz)); qs.append(li); });
+  c.append(el('div', 'rh', "Ko'rib bo'lgach, ovoz chiqarib javob bering"), qs);
+  const row = el('div', 'drow');
+  row.append(btn('btn primary', '🗣 Javob berish (suhbatda)', () => {
+    mark(); stopFunAudio();
+    const q1 = VID.asks[0];
+    turns.push({ role: 'assistant', content: JSON.stringify({ emotion: 'happy', reply: q1[0], note: `The learner just watched a short English video called "${v.t}" (you have not seen it). Ask these questions one by one after this one: ` + VID.asks.slice(1).map(x => x[0]).join(' | ') + '. Correct their English and help them say it better.' }) }); saveChat();
+    setRoom('talk'); qMsg({ emotion: 'happy', reply: q1[0], reply_uz: q1[1], praise_uz: '📺 «' + v.t + '» videosi bo\'yicha savol' }); speakTurn({ reply: q1[0] }, true);
+    if (onDone) lessonMark('video');
+  }), btn('tool', '🔀 Boshqa video', () => { vidSt.skip++; vidSave(); renderVideo(box, onDone); }));
+  if (onDone) row.append(btn('tool', "O'tkazib yuborish", onDone)); else row.append(btn('tool', '← Orqaga', () => { stopFunAudio(); renderDrill(); }));
+  c.append(row);
+  c.append(el('div', 'note', `Ko'rilgan videolar: ${vidSt.seen.length} ta. Bot ham /video buyrug'i bilan bugungi videoni yuboradi.`));
+  box.append(c);
+}
+
 /* ---- the daily lesson: 10, 20 or 30 minutes ---- */
 const LESSON_STEPS = {
   phrases:   { ic:'🚀', t:'Iboralar' },
@@ -2426,13 +2463,14 @@ const LESSON_STEPS = {
   shadow:    { ic:'🦜', t:'Soya mashqi' },
   listen:    { ic:'🎧', t:'Tinglash' },
   talk:      { ic:'🗣', t:'Suhbat' },
-  mistakes:  { ic:'🔁', t:'Xatolarim' }
+  mistakes:  { ic:'🔁', t:'Xatolarim' },
+  video:     { ic:'📺', t:'Video' }
 };
 /* how much of each step for each length */
 const LESSON_PLAN = {
   10: { steps:['phrases','grammar','words','talk','mistakes'], words:6, tr:0, talk:3, gshort:true },
   20: { steps:['phrases','grammar','words','translate','listen','talk','mistakes'], words:10, tr:5, talk:5 },
-  30: { steps:['phrases','grammar','words','translate','shadow','listen','talk','mistakes'], words:15, tr:8, talk:8, shadow:6 }
+  30: { steps:['phrases','grammar','words','translate','video','listen','talk','mistakes'], words:15, tr:8, talk:8, shadow:6 }
 };
 const lessonLen = () => [10, 20, 30].includes(+settings.lessonLen) ? +settings.lessonLen : 20;
 let lesson = LS.get('lesson', null);
@@ -2467,6 +2505,7 @@ function runLesson(box){
   if (next.id === 'shadow') return runShadow(box, shadowItems(plan.shadow || 3), fin);
   if (next.id === 'translate') return runTranslate(box, plan.tr || 3, fin);
   if (next.id === 'listen') return runListen(box, fin);
+  if (next.id === 'video') return renderVideo(box, fin);
   if (next.id === 'talk'){
     box.innerHTML = ''; const c = el('div', 'dcard');
     const tw = targetWords(3).map(w => w.w), left = Math.max(1, plan.talk - (l.talk || 0));
@@ -2501,6 +2540,9 @@ function renderDrill(){
   const gt = gramToday(), gp = btn('dpick hot', '', () => renderGrammar(box));
   gp.append(el('span', 'dic', '📘'), el('b', null, `Grammatika kursi · ${GR.filter(grPassed).length}/${GR.length} mavzu`), el('small', null, gt ? `Bugun: ${gt.t}. O'zbekcha qoida, misollar, mashqlar va og'zaki tarjima.` : ''));
   box.append(gp);
+  const vt = vidToday(), vp = btn('dpick hot', '', () => renderVideo(box));
+  vp.append(el('span', 'dic', '📺'), el('b', null, 'Kunlik video va podkast'), el('small', null, vt ? `Bugun: ${vt.t}. Haqiqiy inglizcha video, keyin 3 savolga ovozli javob.` : ''));
+  box.append(vp);
   const cards = [
     ['🎙', 'Audio dars (2-3 daqiqa)', "O'rgangan so'zlaringizdan dialog yoki hikoya: ikki xil ovoz, gapma-gap tarjima, takrorlab tinglash rejimi.", () => renderEpisodes(box)],
     ['⚡', 'Tez tarjima', "O'zbekcha gapni 5 soniyada inglizcha ayting. Gapni tarjima qilmasdan, to'g'ridan-to'g'ri aytishga o'rgatadi.", () => runTranslate(box, 8)],

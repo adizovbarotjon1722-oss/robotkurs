@@ -3256,6 +3256,81 @@ const QumriGrammar = [
 if (typeof module !== 'undefined' && module.exports) module.exports = QumriGrammar;
 else window.QumriGrammar = QumriGrammar;
 
+/* "Kunlik video": short real English videos and podcasts for an engineer who speaks at work and travels.
+   Only YouTube searches are stored (q); the server finds an embeddable video for each (cached 30 days).
+   Every day one item per category; after watching, the learner says what it was about (speaking). */
+const QumriVideo = {
+  cats: {
+    work:   { ic:'🏗', t:"Ish va muhandislik" },
+    travel: { ic:'✈️', t:'Sayohat' },
+    pod:    { ic:'🎧', t:'Podkast (6 daqiqa)' }
+  },
+  items: [
+    ['work','A2','How bridges are built', 'How are bridges built explained simply'],
+    ['work','B1','How a skyscraper is built', 'how skyscrapers are built construction explained'],
+    ['work','A2','Construction site safety', 'construction site safety rules English vocabulary'],
+    ['work','B1','How concrete works', 'how does concrete work explained'],
+    ['work','B1','Tunnels under the city', 'how tunnels are built explained'],
+    ['work','A2','Job interview in English', 'job interview English conversation practice'],
+    ['work','B1','Meetings in English', 'business English meeting phrases conversation'],
+    ['work','A2','Phone calls at work', 'business English telephone call conversation'],
+    ['work','B1','Giving a presentation', 'how to give a presentation in English useful phrases'],
+    ['work','B1','Writing work emails', 'business English emails useful phrases'],
+    ['work','B1','How electricity reaches your home', 'how does the power grid work explained'],
+    ['work','B1','How water gets to your tap', 'how does water supply system work explained'],
+    ['work','B2','Why buildings fall down', 'why do buildings collapse engineering explained'],
+    ['work','B1','How roads are made', 'how are roads built asphalt explained'],
+    ['work','B1','Talking about a project delay', 'business English explaining delays to a client'],
+    ['work','A2','Small talk with colleagues', 'English small talk at work conversation'],
+    ['work','B2','Negotiating in English', 'business English negotiation phrases conversation'],
+    ['work','B1','How a dam works', 'how does a dam work hydroelectric explained'],
+    ['work','B1','How cranes are built', 'how tower cranes are assembled explained'],
+    ['work','B2','Engineering mistakes', 'famous engineering failures explained'],
+    ['travel','A2','At the airport', 'English at the airport check-in conversation'],
+    ['travel','A2','At the hotel', 'English hotel check in conversation'],
+    ['travel','A2','In a restaurant', 'ordering food in a restaurant English conversation'],
+    ['travel','A2','Asking for directions', 'asking for directions in English conversation'],
+    ['travel','A2','Taking a taxi', 'English conversation taking a taxi'],
+    ['travel','A2','Shopping', 'English shopping conversation practice'],
+    ['travel','B1','At the doctor', 'English at the doctor conversation'],
+    ['travel','A2','Passport control', 'English immigration passport control conversation'],
+    ['travel','B1','Lost luggage', 'English lost luggage airport conversation'],
+    ['travel','A2','Booking a ticket', 'English buying a train ticket conversation'],
+    ['travel','B1','Problems at the hotel', 'English complaining at a hotel conversation'],
+    ['travel','A2','At the café', 'ordering coffee in English conversation'],
+    ['pod','A2','Phone habits', 'BBC 6 Minute English smartphones'],
+    ['pod','B1','Work from home', 'BBC 6 Minute English working from home'],
+    ['pod','B1','Sleep', 'BBC 6 Minute English sleep'],
+    ['pod','B1','Coffee', 'BBC 6 Minute English coffee'],
+    ['pod','B1','Robots and jobs', 'BBC 6 Minute English robots jobs'],
+    ['pod','B1','Stress at work', 'BBC 6 Minute English stress'],
+    ['pod','B1','Cities of the future', 'BBC 6 Minute English cities future'],
+    ['pod','B1','Learning a language', 'BBC 6 Minute English learning a language'],
+    ['pod','B1','Happiness', 'BBC 6 Minute English happiness'],
+    ['pod','B1','Travel', 'BBC 6 Minute English travel tourism'],
+    ['pod','B1','Healthy food', 'BBC 6 Minute English healthy food'],
+    ['pod','B1','Electric cars', 'BBC 6 Minute English electric cars'],
+    ['pod','B1','Being on time', 'BBC 6 Minute English being late'],
+    ['pod','B1','Friendship', 'BBC 6 Minute English friendship'],
+    ['pod','B2','Artificial intelligence', 'BBC 6 Minute English artificial intelligence'],
+    ['pod','B1','Money', 'BBC 6 Minute English money saving']
+  ].map(([c, lv, t, q], i) => ({ id: 'v' + i, c, lv, t, q })),
+  /* questions to answer out loud after watching (the AI hears the answer, not the video) */
+  asks: [
+    ['In two or three sentences, what was the video about?', "2-3 gap bilan: video nima haqida edi?"],
+    ['What new word or phrase did you hear? Use it in your own sentence.', "Qanday yangi so'z yoki ibora eshitdingiz? Uni o'z gapingizda ishlating."],
+    ['Is this useful for your work or travel? Why?', "Bu ishingiz yoki sayohatingiz uchun foydalimi? Nega?"]
+  ]
+};
+/* the item of the day for a category: changes every day, the same all day */
+QumriVideo.today = function (cat, day, skip) {
+  const list = this.items.filter((x) => x.c === cat); if (!list.length) return null;
+  const n = Math.floor(Date.parse(day + 'T00:00:00Z') / 864e5) + (skip || 0);
+  return list[((n % list.length) + list.length) % list.length];
+};
+if (typeof module !== 'undefined' && module.exports) module.exports = QumriVideo;
+else window.QumriVideo = QumriVideo;
+
 /* Tales and songs for the "Ertak · Qo'shiq" room. All texts are public-domain tales and folk songs, retold or written for learners.
    Tale: { id, lv, t, ic, fun, focus, names, g (speaker -> male/female), words [[w, uz]], lines [[speaker, en, uz]], qs [[q, uz, a]] }
    Song: { id, lv, t, ic, fun, focus, bpm, words, lines [[en, uz, notes?]] }  notes: "C4 D4:2 E4:.5" (beats) */
@@ -5297,6 +5372,7 @@ async function initTelegram(){
     if (start === 'words' || start === 'drill' || start === 'fun'){ setRoom(start); sync(); }
     if (start === 'audio'){ setRoom('drill'); renderEpisodes($('drill')); sync(); }
     if (start === 'speak'){ setRoom('drill'); renderSpeak($('drill')); sync(); }
+    if (start === 'video'){ setRoom('drill'); renderVideo($('drill')); sync(); }
     if (start === 'gram'){ setRoom('drill'); renderGrammar($('drill')); sync(); }
   } catch(e){ status('', errText(e)); }
   window.addEventListener('pagehide', () => { if (syncT){ clearTimeout(syncT); pushState(); } });
@@ -6202,6 +6278,42 @@ function renderGrammar(box){
   });
 }
 
+/* ---- Kunlik video: a real short English video or podcast, then say what it was about ---- */
+const VID = window.QumriVideo || { items: [], cats: {}, asks: [], today(){ return null; } };
+let vidSt = LS.get('vid', { cat: 'work', skip: 0, day: '', seen: [] });
+const vidSave = () => LS.set('vid', vidSt);
+function vidToday(){ if (vidSt.day !== today()){ vidSt.day = today(); vidSt.skip = 0; vidSave(); } return VID.today(vidSt.cat, today(), vidSt.skip); }
+function renderVideo(box, onDone){
+  stopSpeaking(); stopFunAudio(); box.innerHTML = '';
+  const v = vidToday(); const c = el('div', 'dcard');
+  c.append(el('div', 'dstep', '📺 Kunlik video · 5-10 daqiqa'));
+  const tabs = el('div', 'llen');
+  Object.entries(VID.cats).forEach(([k, x]) => tabs.append(btn('chip' + (vidSt.cat === k ? ' on' : ''), x.ic + ' ' + x.t, () => { vidSt.cat = k; vidSt.skip = 0; vidSave(); renderVideo(box, onDone); })));
+  c.append(tabs);
+  if (!v){ box.append(c); return; }
+  c.append(el('div', 'dtitle', v.t), el('div', 'gsub', `Daraja: ${v.lv} · inglizcha subtitr bilan ko'ring`));
+  const how = el('ol', 'popsteps');
+  ["Avval subtitrsiz, ekranga qaramay tinglang: qancha tushundingiz?", "Endi inglizcha subtitr bilan ko'ring. ✂️ Bo'lib-bo'lib rejimida 2-3 gapni ovoz chiqarib takrorlang.", "Oxirida pastdagi 3 savolga ovoz chiqarib javob bering: shu eng muhim qadam."].forEach(t => how.append(el('li', null, t)));
+  c.append(how);
+  let done = false;
+  const mark = () => { if (done) return; done = true; if (!vidSt.seen.includes(v.id)){ vidSt.seen.push(v.id); vidSt.seen = vidSt.seen.slice(-200); vidSave(); } activity(); };
+  realSong(c, v.q, mark);
+  const qs = el('ol', 'dqs'); VID.asks.forEach(([en, uz]) => { const li = el('li'); li.append(el('b', null, en), el('div', 'tquz', uz)); qs.append(li); });
+  c.append(el('div', 'rh', "Ko'rib bo'lgach, ovoz chiqarib javob bering"), qs);
+  const row = el('div', 'drow');
+  row.append(btn('btn primary', '🗣 Javob berish (suhbatda)', () => {
+    mark(); stopFunAudio();
+    const q1 = VID.asks[0];
+    turns.push({ role: 'assistant', content: JSON.stringify({ emotion: 'happy', reply: q1[0], note: `The learner just watched a short English video called "${v.t}" (you have not seen it). Ask these questions one by one after this one: ` + VID.asks.slice(1).map(x => x[0]).join(' | ') + '. Correct their English and help them say it better.' }) }); saveChat();
+    setRoom('talk'); qMsg({ emotion: 'happy', reply: q1[0], reply_uz: q1[1], praise_uz: '📺 «' + v.t + '» videosi bo\'yicha savol' }); speakTurn({ reply: q1[0] }, true);
+    if (onDone) lessonMark('video');
+  }), btn('tool', '🔀 Boshqa video', () => { vidSt.skip++; vidSave(); renderVideo(box, onDone); }));
+  if (onDone) row.append(btn('tool', "O'tkazib yuborish", onDone)); else row.append(btn('tool', '← Orqaga', () => { stopFunAudio(); renderDrill(); }));
+  c.append(row);
+  c.append(el('div', 'note', `Ko'rilgan videolar: ${vidSt.seen.length} ta. Bot ham /video buyrug'i bilan bugungi videoni yuboradi.`));
+  box.append(c);
+}
+
 /* ---- the daily lesson: 10, 20 or 30 minutes ---- */
 const LESSON_STEPS = {
   phrases:   { ic:'🚀', t:'Iboralar' },
@@ -6211,13 +6323,14 @@ const LESSON_STEPS = {
   shadow:    { ic:'🦜', t:'Soya mashqi' },
   listen:    { ic:'🎧', t:'Tinglash' },
   talk:      { ic:'🗣', t:'Suhbat' },
-  mistakes:  { ic:'🔁', t:'Xatolarim' }
+  mistakes:  { ic:'🔁', t:'Xatolarim' },
+  video:     { ic:'📺', t:'Video' }
 };
 /* how much of each step for each length */
 const LESSON_PLAN = {
   10: { steps:['phrases','grammar','words','talk','mistakes'], words:6, tr:0, talk:3, gshort:true },
   20: { steps:['phrases','grammar','words','translate','listen','talk','mistakes'], words:10, tr:5, talk:5 },
-  30: { steps:['phrases','grammar','words','translate','shadow','listen','talk','mistakes'], words:15, tr:8, talk:8, shadow:6 }
+  30: { steps:['phrases','grammar','words','translate','video','listen','talk','mistakes'], words:15, tr:8, talk:8, shadow:6 }
 };
 const lessonLen = () => [10, 20, 30].includes(+settings.lessonLen) ? +settings.lessonLen : 20;
 let lesson = LS.get('lesson', null);
@@ -6252,6 +6365,7 @@ function runLesson(box){
   if (next.id === 'shadow') return runShadow(box, shadowItems(plan.shadow || 3), fin);
   if (next.id === 'translate') return runTranslate(box, plan.tr || 3, fin);
   if (next.id === 'listen') return runListen(box, fin);
+  if (next.id === 'video') return renderVideo(box, fin);
   if (next.id === 'talk'){
     box.innerHTML = ''; const c = el('div', 'dcard');
     const tw = targetWords(3).map(w => w.w), left = Math.max(1, plan.talk - (l.talk || 0));
@@ -6286,6 +6400,9 @@ function renderDrill(){
   const gt = gramToday(), gp = btn('dpick hot', '', () => renderGrammar(box));
   gp.append(el('span', 'dic', '📘'), el('b', null, `Grammatika kursi · ${GR.filter(grPassed).length}/${GR.length} mavzu`), el('small', null, gt ? `Bugun: ${gt.t}. O'zbekcha qoida, misollar, mashqlar va og'zaki tarjima.` : ''));
   box.append(gp);
+  const vt = vidToday(), vp = btn('dpick hot', '', () => renderVideo(box));
+  vp.append(el('span', 'dic', '📺'), el('b', null, 'Kunlik video va podkast'), el('small', null, vt ? `Bugun: ${vt.t}. Haqiqiy inglizcha video, keyin 3 savolga ovozli javob.` : ''));
+  box.append(vp);
   const cards = [
     ['🎙', 'Audio dars (2-3 daqiqa)', "O'rgangan so'zlaringizdan dialog yoki hikoya: ikki xil ovoz, gapma-gap tarjima, takrorlab tinglash rejimi.", () => renderEpisodes(box)],
     ['⚡', 'Tez tarjima', "O'zbekcha gapni 5 soniyada inglizcha ayting. Gapni tarjima qilmasdan, to'g'ridan-to'g'ri aytishga o'rgatadi.", () => runTranslate(box, 8)],

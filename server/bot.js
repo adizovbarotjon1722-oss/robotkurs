@@ -203,10 +203,23 @@ async function cmdGrammar(msg, user) {
     .then((ogg) => sendVoiceFile(msg.chat.id, ogg, 'grammar.ogg', '🎧 Misollar: tinglang va takrorlang'))
     .catch(() => {});
 }
+/* /video: today's real short video (work, travel or a 6-minute podcast) and 3 questions to answer by voice here */
+const VIDEO = (() => { try { return require('../web/video.js'); } catch (e) { console.error('video.js not loaded:', e.message); return null; } })();
+async function cmdVideo(msg, user, cat) {
+  if (!VIDEO) return;
+  const k = VIDEO.cats[cat] ? cat : 'work', v = VIDEO.today(k, S.today(), 0);
+  let link = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(v.q);
+  try { const ids = await S.ytFind(v.q); if (ids[0]) link = 'https://youtu.be/' + ids[0]; } catch (e) {}
+  const qs = VIDEO.asks.map(([en, uz], i) => `${i + 1}. <b>${esc(en)}</b>\n   <i>${esc(uz)}</i>`).join('\n');
+  await say(msg.chat.id, `📺 <b>Kunlik video · ${esc(VIDEO.cats[k].t)}</b>\n\n<b>${esc(v.t)}</b> (${esc(v.lv)})\n${link}\n\nInglizcha subtitr bilan ko'ring. Keyin shu yerga <b>ovozli xabar</b> bilan javob bering:\n${qs}`,
+    { disable_web_page_preview: false, reply_markup: { inline_keyboard: [Object.entries(VIDEO.cats).filter(([c]) => c !== k).map(([c, x]) => ({ text: x.ic + ' ' + x.t, callback_data: 'vd:' + c })), [appBtn2('📺 Ilovada ko\'rish', 'video')]] } });
+}
 async function onCallback(cq) {
   if (!cq.from || cq.from.is_bot) return;
   const user = db.touchUser(cq.from); if (user.banned) return;
   if (tooFast('c' + user.id, 40)) return tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Sekinroq 🙂' }).catch(() => {});
+  const vdm = String(cq.data || '').match(/^vd:(work|travel|pod)$/);
+  if (vdm && cq.message) { tg('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {}); return cmdVideo({ chat: cq.message.chat }, user, vdm[1]); }
   const tm = String(cq.data || '').match(/^tt:(show|next)$/);
   if (tm && cq.message) return onTranslateCb(cq, user, tm[1]);
   const spm = String(cq.data || '').match(/^sp:(\d{1,2})$/);
@@ -528,6 +541,7 @@ async function handleUpdate(u) {
     if (c === 'words') return cmdWords(msg, user);
     if (c === 'ibora' || c === 'iboralar' || c === 'phrases' || c === 'speak') return cmdSpeak(msg, user);
     if (c === 'grammatika' || c === 'grammar' || c === 'gram') return cmdGrammar(msg, user);
+    if (c === 'video' || c === 'podkast' || c === 'podcast') return cmdVideo(msg, user, c === 'video' ? 'work' : 'pod');
     if (c === 'review' || c === 'takror' || c === 'quiz') return cmdReview(msg, user);
     if (c === 'tarjima' || c === 'translate') return sendTranslate(msg.chat.id, user);
     if (c === 'tinglash' || c === 'listen' || c === 'story') return cmdStory(msg, user);
@@ -682,7 +696,7 @@ async function setup({ publicUrl, secret, polling }) {
   appUrl = publicUrl;
   await tg('setMyCommands', { commands: [
     { command: 'start', description: 'Boshlash' }, { command: 'stats', description: 'Natijalarim' },
-    { command: 'ibora', description: "🚀 Tez gapirish: bugungi 10 ibora" }, { command: 'dars', description: 'Bugungi dars (10/20/30 daqiqa)' }, { command: 'grammatika', description: '📘 Bugungi grammatika mavzusi' }, { command: 'audio', description: "Audio dars: o'rgangan so'zlarimdan dialog" }, { command: 'ertak', description: "Ertak va qo'shiqlar" }, { command: 'review', description: "So'z yodlash (tugmali test)" }, { command: 'tarjima', description: 'Tez tarjima mashqi' }, { command: 'tinglash', description: 'Tinglash: hikoya va savollar' }, { command: 'words', description: "Takrorlash uchun so'zlar" }, { command: 'premium', description: 'Premium (Stars)' },
+    { command: 'ibora', description: "🚀 Tez gapirish: bugungi 10 ibora" }, { command: 'dars', description: 'Bugungi dars (10/20/30 daqiqa)' }, { command: 'grammatika', description: '📘 Bugungi grammatika mavzusi' }, { command: 'video', description: '📺 Kunlik inglizcha video va savollar' }, { command: 'audio', description: "Audio dars: o'rgangan so'zlarimdan dialog" }, { command: 'ertak', description: "Ertak va qo'shiqlar" }, { command: 'review', description: "So'z yodlash (tugmali test)" }, { command: 'tarjima', description: 'Tez tarjima mashqi' }, { command: 'tinglash', description: 'Tinglash: hikoya va savollar' }, { command: 'words', description: "Takrorlash uchun so'zlar" }, { command: 'premium', description: 'Premium (Stars)' },
     { command: 'remind', description: 'Eslatma soatlari' }, { command: 'name', description: 'Hamrohga ism berish' }, { command: 'settings', description: 'Javob tili va ovoz (ayol/erkak)' }, { command: 'report', description: 'Haftalik hisobot' }, { command: 'about', description: "O'zim haqimda (suhbat shunga moslashadi)" }, { command: 'help', description: 'Yordam' }] });
   if (appUrl) await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Gaplashish', web_app: { url: appUrl + '/' } } });
   setInterval(() => reminderTick().catch((e) => console.error('remind', e.message)), 5 * 60000).unref();
